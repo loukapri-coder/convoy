@@ -9,8 +9,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Convoy">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="assets/icon-192.png">
+  <link rel="icon" href="assets/icon-v2.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon-v2.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -79,7 +79,7 @@
           </div>
           <div class="plate" id="plate"><span class="plate-band" id="plateBand">F</span><span id="plateText">AB-123-CD</span></div>
         </div>
-        <button class="message-bar" id="btnMessage">Envoyer un message au chauffeur…<span data-icon="send"></span></button>
+        <button class="message-bar" id="btnMessage"><span class="mb-text">Envoyer un message au client…</span><i class="unread-dot" id="unreadDot" hidden></i><span class="mb-ic" data-icon="send"></span></button>
 
         <!-- Trajet -->
         <div class="card">
@@ -128,7 +128,7 @@
     <header class="screen-head">
       <button class="icon-btn" data-close="editor" data-icon="back" aria-label="Retour"></button>
       <h2 id="editorTitle">Nouvelle livraison</h2>
-      <button class="link-btn" id="btnExample">Exemple</button>
+      <span></span>
     </header>
     <form class="screen-body" id="form" autocomplete="off">
       <div class="segmented" id="gameSeg">
@@ -140,11 +140,11 @@
         <div class="route-marks"><span class="tl-dot"></span><span class="route-line"></span><span class="tl-sq"></span></div>
         <div class="route-inputs">
           <div class="ac-wrap">
-            <input class="field" id="fFrom" placeholder="Ville de départ" required>
+            <input class="field" id="fFrom" placeholder="Départ" required>
             <div class="ac-list" id="acFrom"></div>
           </div>
           <div class="ac-wrap">
-            <input class="field" id="fTo" placeholder="Ville de destination" required>
+            <input class="field" id="fTo" placeholder="Destination" required>
             <div class="ac-list" id="acTo"></div>
           </div>
         </div>
@@ -153,24 +153,24 @@
 
       <div class="group-title">Entreprises</div>
       <div class="grid2">
-        <label class="lbl">Expéditeur<input class="field" id="fFromCo" placeholder="ex. Tradeaux"></label>
-        <label class="lbl">Destinataire<input class="field" id="fToCo" placeholder="ex. Lisette Log."></label>
+        <label class="lbl">Expéditeur<input class="field" id="fFromCo"></label>
+        <label class="lbl">Destinataire<input class="field" id="fToCo"></label>
       </div>
 
       <div class="group-title">Cargaison</div>
-      <label class="lbl">Marchandise<input class="field" id="fCargo" placeholder="ex. Pièces automobiles"></label>
+      <label class="lbl">Marchandise<input class="field" id="fCargo"></label>
       <div class="grid2">
-        <label class="lbl"><span id="lblMass">Masse (t)</span><input class="field" id="fMass" type="number" step="0.1" min="0" placeholder="18"></label>
-        <label class="lbl"><span id="lblRevenue">Rémunération (€)</span><input class="field" id="fRevenue" type="number" step="1" min="0" placeholder="12500"></label>
+        <label class="lbl"><span id="lblMass">Masse (t)</span><input class="field" id="fMass" type="number" step="0.1" min="0"></label>
+        <label class="lbl"><span id="lblRevenue">Rémunération (€)</span><input class="field" id="fRevenue" type="number" step="1" min="0"></label>
       </div>
 
       <div class="group-title">Horaires</div>
-      <label class="lbl">Départ<input class="field" id="fStart" type="datetime-local" required></label>
+      <div class="lbl">Départ<button type="button" class="field picker-field" id="fStart"></button></div>
       <div class="grid2">
-        <label class="lbl"><span id="lblDist">Distance (km)</span><input class="field" id="fDist" type="number" min="1" step="1" placeholder="auto"></label>
-        <label class="lbl">Durée (min)<input class="field" id="fDuration" type="number" min="1" step="1" placeholder="auto"></label>
+        <label class="lbl"><span id="lblDist">Distance (km)</span><input class="field" id="fDist" type="number" min="1" step="1"></label>
+        <label class="lbl">Durée (min)<input class="field" id="fDuration" type="number" min="1" step="1"></label>
       </div>
-      <label class="lbl">Livrer avant <span class="opt">facultatif</span><input class="field" id="fDeadline" type="datetime-local"></label>
+      <div class="lbl"><span>Livrer avant <span class="opt">facultatif</span></span><button type="button" class="field picker-field" id="fDeadline"></button></div>
       <div class="lbl">Retard
         <div class="stepper">
           <button type="button" data-step="-5">−5</button>
@@ -182,16 +182,56 @@
 
       <div class="group-title">Chauffeur &amp; camion</div>
       <div class="grid2">
-        <label class="lbl">Chauffeur<input class="field" id="fDriver" placeholder="Votre nom"></label>
-        <label class="lbl">Plaque<input class="field" id="fPlate" placeholder="AB-123-CD"></label>
+        <label class="lbl">Chauffeur<input class="field" id="fDriver"></label>
+        <label class="lbl">Plaque<input class="field" id="fPlate"></label>
       </div>
-      <label class="lbl">Camion<input class="field" id="fTruck" placeholder="ex. Volvo FH16 · Blanc"></label>
+      <label class="lbl">Camion<input class="field" id="fTruck"></label>
 
       <div class="form-foot">
         <button class="btn btn-primary" type="submit" id="btnSubmit">Démarrer la livraison</button>
       </div>
     </form>
   </section>
+
+  <!-- Écran : conversation avec le client -->
+  <section class="screen" id="chat" hidden>
+    <header class="screen-head chat-head">
+      <button class="icon-btn" data-close="chat" data-icon="back" aria-label="Retour"></button>
+      <div class="chat-who">
+        <div class="avatar avatar-sm" id="chatAvatar">CL</div>
+        <div><div class="chat-name" id="chatName">Client</div><div class="chat-sub" id="chatSub">Destinataire</div></div>
+      </div>
+      <span></span>
+    </header>
+    <div class="chat-body" id="chatBody"></div>
+    <div class="chat-quick" id="chatQuick"></div>
+    <form class="chat-input" id="chatForm" autocomplete="off">
+      <input class="field" id="chatText" placeholder="Message" enterkeyhint="send">
+      <button class="send-btn" type="submit" data-icon="send" aria-label="Envoyer"></button>
+    </form>
+  </section>
+
+  <!-- Sélecteur date / heure -->
+  <div class="picker-back" id="pickerBack" hidden></div>
+  <div class="picker" id="picker" aria-hidden="true">
+    <div class="grabber"></div>
+    <div class="picker-head">
+      <h3 id="pickerTitle">Départ</h3>
+      <button type="button" class="link-btn" id="pickerNow">Maintenant</button>
+    </div>
+    <div class="days" id="pickerDays"></div>
+    <div class="wheels">
+      <div class="wheel-band"></div>
+      <div class="wheel" id="wheelH"></div>
+      <div class="wheel-sep">:</div>
+      <div class="wheel" id="wheelM"></div>
+    </div>
+    <div class="picker-summary" id="pickerSummary"></div>
+    <div class="picker-actions">
+      <button type="button" class="btn btn-secondary" id="pickerClear">Effacer</button>
+      <button type="button" class="btn btn-primary" id="pickerOk">Valider</button>
+    </div>
+  </div>
 
   <!-- Écran : reçu de fin de livraison -->
   <section class="screen" id="receipt" hidden>

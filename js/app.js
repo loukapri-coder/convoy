@@ -69,8 +69,6 @@ const fmtMoney = (v, game) => v == null || v === '' ? '—' :
 const fmtDist = (v, game) => `${Math.round(v).toLocaleString('fr-FR')} ${GAMES[game].unit}`;
 const fmtMass = (v, game) => v == null || v === '' ? '—' : `${Number(v).toLocaleString('fr-FR')} ${GAMES[game].massUnit}`;
 const initials = (name) => (name || 'Chauffeur').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
-const toLocalInput = (ms) => { const d = new Date(ms); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
-const fromLocalInput = (v) => v ? new Date(v).getTime() : null;
 
 // Injecte les icônes déclarées par data-icon
 function paintIcons(root = document) {
@@ -125,21 +123,19 @@ function rebase(pNow) {
   else { trip.anchorP = pNow; trip.anchorT = t; }
 }
 
+// Retard : uniquement si l'arrivée dépasse l'heure limite.
+// En avance : arrivée avant l'horaire prévu (départ + durée). Sinon : à l'heure.
 function punctuality(t = Date.now()) {
-  const eta = trip.status === 'delivered' ? trip.deliveredAt : etaMs(t);
-  if (trip.deadline) {
-    const margin = (trip.deadline - eta) / MIN;
-    if (margin < 0) return { cls: 'late', text: `Retard · +${fmtDur(-margin)}`, late: Math.round(-margin) };
-    if (margin < 15) return { cls: 'warn', text: 'Serré', late: 0 };
-    return { cls: '', text: "À l'heure", late: 0 };
+  const delivered = trip.status === 'delivered';
+  const eta = delivered ? trip.deliveredAt : etaMs(t);
+  if (trip.deadline && eta > trip.deadline + 30000) {
+    const late = Math.max(1, Math.round((eta - trip.deadline) / MIN));
+    return { cls: 'late', text: `En retard · ${fmtDur(late)}`, late, ahead: 0 };
   }
-  const d = Math.round(trip.status === 'delivered'
-    ? (trip.deliveredAt - (trip.start + trip.durationMin * MIN)) / MIN
-    : effDelay(t));
-  if (d < 0) return { cls: '', text: `En avance · ${fmtDur(-d)}`, late: 0 };
-  if (d === 0) return { cls: '', text: "À l'heure", late: 0 };
-  if (d <= 10) return { cls: 'warn', text: `+${d} min`, late: d };
-  return { cls: 'late', text: `Retard · +${fmtDur(d)}`, late: d };
+  const planned = trip.start + trip.durationMin * MIN;
+  const ahead = Math.round((planned - eta) / MIN);
+  if (ahead >= 2) return { cls: '', text: `En avance · ${fmtDur(ahead)}`, late: 0, ahead };
+  return { cls: '', text: "À l'heure", late: 0, ahead: 0 };
 }
 
 // ---------- Itinéraire fictif ----------
@@ -335,11 +331,15 @@ function fitRoute(animate = true, remainingOnly = false) {
 // ---------- Bottom sheet ----------
 const sheet = $('sheet');
 const sheetState = { y: 0, peek: 0, collapsedY: 0, expanded: false };
+const safeProbe = document.createElement('div');
+safeProbe.className = 'safe-probe';
+document.body.appendChild(safeProbe);
+const safeBottom = () => safeProbe.offsetHeight || 0;
 function measureSheet() {
   const H = sheet.offsetHeight;
   const grab = $('grabber').offsetHeight;
   const content = trip ? $('sheetHead').offsetHeight : $('sheetHome').offsetHeight;
-  sheetState.peek = grab + content;
+  sheetState.peek = grab + content + safeBottom();
   sheetState.collapsedY = Math.max(0, H - sheetState.peek);
   if (!trip) sheetState.expanded = false;
   setSheetY(sheetState.expanded ? 0 : sheetState.collapsedY);
@@ -446,7 +446,7 @@ function renderTrip() {
   }
   const kvD = $('kvDelay'), d = Math.round(effDelay(now));
   kvD.textContent = d === 0 ? 'Aucun' : d > 0 ? `+${fmtDur(d)}` : `−${fmtDur(-d)}`;
-  kvD.className = d > 0 ? 'late' : 'ok';
+  kvD.className = pu.late > 0 ? 'late' : '';
 }
 
 function renderTripStatic() {
@@ -470,6 +470,7 @@ function renderTripStatic() {
   setText('kvDist', fmtDist(trip.distance, g));
   setText('kvDeadline', trip.deadline ? fmtDayTime(trip.deadline) : 'Libre');
   setText('kvRevenue', fmtMoney(trip.revenue, g));
+  updateUnread();
 }
 
 function driverRating() {
@@ -555,7 +556,7 @@ $('chips').addEventListener('click', (e) => {
   ({ delay5: () => addDelay(5), delay15: () => addDelay(15), pause: togglePause, deliver: () => completeTrip() })[b.dataset.act]();
 });
 $('btnRecenter').onclick = () => fitRoute(true, true);
-$('btnMessage').onclick = () => toast('Le chauffeur est concentré sur la route 🚛');
+$('btnMessage').onclick = () => openChat();
 $('btnCancel').onclick = () => {
   if (!confirm('Annuler cette livraison ?')) return;
   trip = null; saveTrip(); renderAll();
@@ -572,7 +573,7 @@ function showReceipt() {
   setText('rcDist', fmtDist(trip.distance, g));
   setText('rcDuration', fmtDur((trip.deliveredAt - trip.start) / MIN));
   const pc = $('rcPunct');
-  pc.textContent = pu.late > 0 ? `En retard · +${fmtDur(pu.late)}` : "À l'heure";
+  pc.textContent = pu.text;
   pc.className = pu.late > 0 ? 'late' : 'ok';
   setText('rcCargo', trip.cargo || '—');
   rating = 5; drawStars();
@@ -588,7 +589,7 @@ $('btnFinish').onclick = () => {
     history.unshift({
       id: Date.now(), game: trip.game, from: trip.from, to: trip.to, fromCompany: trip.fromCompany, toCompany: trip.toCompany,
       cargo: trip.cargo, mass: trip.mass, revenue: trip.revenue, distance: trip.distance, start: trip.start,
-      deliveredAt: trip.deliveredAt, late: pu.late, rating
+      deliveredAt: trip.deliveredAt, late: pu.late, ahead: pu.ahead, rating
     });
     history = history.slice(0, 200);
     store.set('history', history);
@@ -615,7 +616,7 @@ function renderHistory() {
       <div class="h-sub">
         <span>${new Date(h.deliveredAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} · ${fmtTime(h.deliveredAt)}</span>
         <span>${fmtDist(h.distance, h.game)}</span>
-        <span class="mini-badge ${h.late > 0 ? 'late' : ''}">${h.late > 0 ? '+' + fmtDur(h.late) : "À l'heure"}</span>
+        <span class="mini-badge ${h.late > 0 ? 'late' : ''}">${h.late > 0 ? 'Retard ' + fmtDur(h.late) : h.ahead > 0 ? 'Avance ' + fmtDur(h.ahead) : "À l'heure"}</span>
         <span class="h-stars">${'★'.repeat(h.rating || 0)}</span>
       </div>
       ${h.cargo ? `<div class="h-sub">${esc(h.cargo)}${h.toCompany ? ' · ' + esc(h.toCompany) : ''}</div>` : ''}
@@ -642,6 +643,7 @@ function applyTheme() {
   document.body.classList.toggle('theme-dark', profile.theme === 'dark');
   document.body.classList.toggle('theme-light', profile.theme === 'light');
   document.querySelector('meta[name="theme-color"]').content = profile.theme === 'dark' ? '#000000' : '#ffffff';
+  document.documentElement.style.backgroundColor = profile.theme === 'dark' ? '#121212' : '#ffffff';
   renderDrawer();
   applyMapStyle();
 }
@@ -652,7 +654,8 @@ function encodeTrip(t) { return btoa(unescape(encodeURIComponent(JSON.stringify(
 function decodeTrip(s) { return JSON.parse(decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))))); }
 $('btnShare').onclick = async () => {
   if (!trip) { toast('Aucune livraison à partager'); return; }
-  const url = `${location.origin}${location.pathname}#d=${encodeTrip(trip)}`;
+  const { chat, unread, ...shareable } = trip;
+  const url = `${location.origin}${location.pathname}#d=${encodeTrip(shareable)}`;
   const text = `Livraison ${cityLabel(trip.game, trip.from)} → ${cityLabel(trip.game, trip.to)} · arrivée ${fmtTime(etaMs())}`;
   try {
     if (navigator.share) await navigator.share({ title: 'Convoy', text, url });
@@ -663,21 +666,12 @@ $('btnShare').onclick = async () => {
 // ---------- Éditeur ----------
 let formGame = profile.game, autoDist = true, autoDur = true, editing = false;
 const F = (id) => $(id);
-const CARGOS = ['Pièces automobiles', 'Électroménager', 'Bois de construction', 'Produits laitiers', 'Médicaments', 'Pommes de terre', 'Ciment', 'Machines agricoles', 'Boissons', 'Conteneur maritime', 'Acier en bobines', 'Fruits frais'];
-const COMPANIES = {
-  ets2: ['Tradeaux', 'Posped', 'Stokes', 'Kaarfor', 'ITCC', 'Transinet', 'Lisette Logistics', 'EuroGoodies', 'Wallbert', 'Sellplan', 'TREE-ET', 'NBFC'],
-  ats: ['Bushnell Farms', 'Chemso', 'Coastline Mining', 'Gallon Oil', 'Sunshine Crops', 'Voltison Motors', 'Wallbert', 'Plaster & Sons', 'Darchelle Uzau', 'Global Mining']
-};
-const TRUCKS = { ets2: ['Scania S 730 · Noir', 'Volvo FH16 · Blanc', 'DAF XG+ · Rouge', 'Mercedes Actros · Argent', 'MAN TGX · Bleu', 'Renault T · Orange'],
-  ats: ['Peterbilt 389 · Chrome', 'Kenworth W900 · Bleu', 'Freightliner Cascadia · Blanc', 'Western Star 49X · Rouge', 'Mack Anthem · Noir', 'Volvo VNL · Gris'] };
-
 function setFormGame(g) {
   formGame = g;
   document.querySelectorAll('#gameSeg button').forEach((b) => b.classList.toggle('active', b.dataset.game === g));
   setText('lblMass', `Masse (${GAMES[g].massUnit})`);
   setText('lblRevenue', `Rémunération (${g === 'ets2' ? '€' : '$'})`);
   setText('lblDist', `Distance (${GAMES[g].unit})`);
-  F('fPlate').placeholder = g === 'ets2' ? 'AB-123-CD' : '7TRK459';
 }
 document.querySelectorAll('#gameSeg button').forEach((b) => b.onclick = () => {
   if (b.dataset.game === formGame) return;
@@ -712,10 +706,10 @@ function openEditor(edit) {
   F('fCargo').value = src?.cargo || '';
   F('fMass').value = src?.mass ?? '';
   F('fRevenue').value = src?.revenue ?? '';
-  F('fStart').value = toLocalInput(src ? src.start : Math.ceil(Date.now() / MIN) * MIN);
+  setPickerField('fStart', src ? src.start : Math.ceil(Date.now() / MIN) * MIN);
   F('fDist').value = src ? Math.round(src.distance) : '';
   F('fDuration').value = src ? Math.round(src.durationMin) : '';
-  F('fDeadline').value = src?.deadline ? toLocalInput(src.deadline) : '';
+  setPickerField('fDeadline', src?.deadline || null);
   F('fDelay').value = src ? Math.round(effDelay()) : 0;
   F('fDriver').value = src?.driver ?? profile.driver;
   F('fPlate').value = src?.plate ?? profile.plate;
@@ -738,28 +732,6 @@ $('homeRecents').addEventListener('click', (e) => {
 });
 $('btnSwap').onclick = () => { const a = F('fFrom').value; F('fFrom').value = F('fTo').value; F('fTo').value = a; autoFill(); };
 document.querySelectorAll('[data-step]').forEach((b) => b.onclick = () => { F('fDelay').value = (Number(F('fDelay').value) || 0) + Number(b.dataset.step); });
-
-$('btnExample').onclick = () => {
-  const list = cityList(formGame), r = Math.random;
-  const pick = (a) => a[Math.floor(r() * a.length)];
-  let a, b, km, tries = 0;
-  do { a = pick(list); b = pick(list); km = haversineKm(a, b); tries++; } while ((a === b || km < 250 || km > 750) && tries < 200);
-  F('fFrom').value = cityLabel(formGame, a); F('fTo').value = cityLabel(formGame, b);
-  F('fFromCo').value = pick(COMPANIES[formGame]); F('fToCo').value = pick(COMPANIES[formGame]);
-  F('fCargo').value = pick(CARGOS);
-  F('fMass').value = formGame === 'ets2' ? Math.round(8 + r() * 16) : Math.round(18000 + r() * 26000);
-  autoDist = autoDur = true; autoFill();
-  const dist = Number(F('fDist').value);
-  F('fRevenue').value = Math.round(dist * (formGame === 'ets2' ? 28 : 4.5) / 10) * 10;
-  // départ il y a quelques minutes pour voir le camion déjà en route
-  const dur = Number(F('fDuration').value);
-  F('fStart').value = toLocalInput(Math.floor((Date.now() - dur * 0.3 * MIN) / MIN) * MIN);
-  F('fDeadline').value = toLocalInput(Math.ceil((Date.now() + dur * 0.85 * MIN) / (5 * MIN)) * 5 * MIN);
-  F('fDelay').value = 0;
-  if (!F('fDriver').value) F('fDriver').value = 'Alex Martin';
-  if (!F('fTruck').value) F('fTruck').value = pick(TRUCKS[formGame]);
-  if (!F('fPlate').value) F('fPlate').value = formGame === 'ets2' ? 'CV-726-OY' : '7TRK459';
-};
 
 // Autocomplétion des villes
 function setupAC(inputId, listId) {
@@ -802,14 +774,14 @@ $('form').addEventListener('submit', (e) => {
   if (!to) { toast('Ville de destination inconnue'); F('fTo').focus(); return; }
   if (from === to || (from.name === to.name && from.code === to.code)) { toast('Départ et destination identiques'); return; }
   autoFill();
-  const start = fromLocalInput(F('fStart').value) || Date.now();
+  const start = formTimes.fStart || Date.now();
   const num = (id) => F(id).value === '' ? null : Number(F(id).value);
   const data = {
     game: formGame, from, to,
     fromCompany: F('fFromCo').value.trim(), toCompany: F('fToCo').value.trim(),
     cargo: F('fCargo').value.trim(), mass: num('fMass'), revenue: num('fRevenue'),
     start, distance: num('fDist') || 1, durationMin: Math.max(1, num('fDuration') || 1),
-    deadline: fromLocalInput(F('fDeadline').value),
+    deadline: formTimes.fDeadline || null,
     driver: F('fDriver').value.trim(), truck: F('fTruck').value.trim(), plate: F('fPlate').value.trim().toUpperCase()
   };
   const delay = Number(F('fDelay').value) || 0;
@@ -834,6 +806,256 @@ $('form').addEventListener('submit', (e) => {
   $('editor').hidden = true;
   renderAll();
 });
+
+// ---------- Sélecteur date / heure (maison) ----------
+const formTimes = { fStart: null, fDeadline: null };
+const ITEM_H = 44;
+const dayStart = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
+const dayDiffFromToday = (ms) => Math.round((dayStart(ms) - dayStart(Date.now())) / 86400000);
+function dayName(ms, long = false) {
+  const diff = dayDiffFromToday(ms);
+  if (diff === 0) return "Aujourd'hui";
+  if (diff === 1) return 'Demain';
+  if (diff === -1) return 'Hier';
+  const s = new Date(ms).toLocaleDateString('fr-FR', long ? { weekday: 'long', day: 'numeric', month: 'long' } : { weekday: 'short', day: 'numeric', month: 'short' });
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+function setPickerField(id, ms) {
+  formTimes[id] = ms;
+  const b = $(id);
+  b.textContent = ms ? `${dayName(ms)} · ${fmtTime(ms)}` : 'Aucune';
+  b.classList.toggle('is-empty', !ms);
+}
+$('fStart').onclick = () => openPicker('fStart', 'Départ', false);
+$('fDeadline').onclick = () => openPicker('fDeadline', 'Livrer avant', true);
+
+const picker = { id: null, day: 0, h: 0, m: 0 };
+function buildWheel(el, count, step, kind) {
+  el.innerHTML = '<div class="wheel-pad"></div>' +
+    Array.from({ length: count }, (_, i) => `<div class="wheel-item" data-v="${i * step}">${String(i * step).padStart(2, '0')}</div>`).join('') +
+    '<div class="wheel-pad"></div>';
+  let t;
+  el.onscroll = () => {
+    const idx = clamp(Math.round(el.scrollTop / ITEM_H), 0, count - 1);
+    picker[kind] = idx * step;
+    el.querySelectorAll('.wheel-item').forEach((it, i) => it.classList.toggle('sel', i === idx));
+    clearTimeout(t); t = setTimeout(updatePickerSummary, 60);
+  };
+  el.onclick = (e) => { const it = e.target.closest('.wheel-item'); if (it) el.scrollTo({ top: (+it.dataset.v / step) * ITEM_H, behavior: 'smooth' }); };
+}
+buildWheel($('wheelH'), 24, 1, 'h');
+buildWheel($('wheelM'), 12, 5, 'm');
+
+function renderDays() {
+  const today = dayStart(Date.now());
+  const days = [];
+  for (let i = -1; i <= 20; i++) days.push(today + i * 86400000);
+  if (!days.includes(picker.day)) days.push(picker.day), days.sort((a, b) => a - b);
+  $('pickerDays').innerHTML = days.map((d) => {
+    const diff = dayDiffFromToday(d), dt = new Date(d);
+    const top = diff === 0 ? 'Auj.' : diff === 1 ? 'Dem.' : diff === -1 ? 'Hier' : dt.toLocaleDateString('fr-FR', { weekday: 'short' }).replace('.', '');
+    return `<button type="button" class="day-chip ${d === picker.day ? 'sel' : ''}" data-day="${d}">
+      <span>${top}</span><b>${dt.getDate()}</b><span>${dt.toLocaleDateString('fr-FR', { month: 'short' }).replace('.', '')}</span></button>`;
+  }).join('');
+  // centre le jour choisi sans faire défiler le reste de l'app
+  const box = $('pickerDays'), sel = box.querySelector('.sel');
+  if (sel) box.scrollLeft = sel.offsetLeft - box.clientWidth / 2 + sel.offsetWidth / 2;
+}
+$('pickerDays').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-day]'); if (!b) return;
+  picker.day = +b.dataset.day;
+  $('pickerDays').querySelectorAll('.day-chip').forEach((c) => c.classList.toggle('sel', c === b));
+  updatePickerSummary();
+});
+const pickerValue = () => { const d = new Date(picker.day); d.setHours(picker.h, picker.m, 0, 0); return d.getTime(); };
+function updatePickerSummary() {
+  const v = pickerValue();
+  $('pickerSummary').innerHTML = `${esc(dayName(v, true))} à <b>${fmtTime(v)}</b>`;
+}
+function openPicker(id, title, clearable) {
+  picker.id = id;
+  const base = formTimes[id] || (id === 'fDeadline' && formTimes.fStart ? formTimes.fStart + 2 * 3600000 : Date.now());
+  const rounded = Math.round(base / (5 * MIN)) * 5 * MIN;
+  const d = new Date(rounded);
+  picker.day = dayStart(rounded); picker.h = d.getHours(); picker.m = d.getMinutes();
+  setText('pickerTitle', title);
+  $('pickerNow').hidden = id !== 'fStart';
+  $('pickerClear').hidden = !clearable;
+  renderDays(); updatePickerSummary();
+  $('pickerBack').hidden = false;
+  $('picker').classList.add('open'); $('picker').setAttribute('aria-hidden', 'false');
+  requestAnimationFrame(() => {
+    $('wheelH').scrollTop = picker.h * ITEM_H; $('wheelH').onscroll();
+    $('wheelM').scrollTop = (picker.m / 5) * ITEM_H; $('wheelM').onscroll();
+  });
+}
+function closePicker() {
+  $('picker').classList.remove('open'); $('picker').setAttribute('aria-hidden', 'true');
+  $('pickerBack').hidden = true;
+}
+$('pickerBack').onclick = closePicker;
+$('pickerOk').onclick = () => { setPickerField(picker.id, pickerValue()); closePicker(); };
+$('pickerClear').onclick = () => { setPickerField(picker.id, null); closePicker(); };
+$('pickerNow').onclick = () => { setPickerField(picker.id, Math.floor(Date.now() / MIN) * MIN); closePicker(); };
+
+// ---------- Conversation avec le client ----------
+let replyTimer = null, typingEl = null;
+const clientName = () => trip.toCompany || 'Client';
+const pickOne = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const dockNo = () => 1 + (hashStr((trip.toCompany || '') + trip.to.name) % 14);
+
+function chatCtx() {
+  const now = Date.now();
+  const eta = trip.status === 'delivered' ? trip.deliveredAt : etaMs(now);
+  const pu = punctuality(now);
+  return {
+    eta: fmtTime(eta), city: cityLabel(trip.game, trip.to), company: clientName(),
+    deadline: trip.deadline ? fmtTime(trip.deadline) : null,
+    dock: dockNo(), remain: fmtDur(Math.max(0, (eta - Math.max(now, trip.start)) / MIN)),
+    late: pu.late, p: progressAt(now), delivered: trip.status === 'delivered',
+    cargo: trip.cargo ? trip.cargo.toLowerCase() : 'la marchandise',
+    driver: (trip.driver || '').split(' ')[0]
+  };
+}
+
+// Réponses automatiques : on repère l'intention du message, puis on choisit une variante adaptée à la situation
+function autoReply(text) {
+  const t = norm(text), c = chatCtx();
+  const has = (re) => re.test(t);
+  if (has(/(accident|panne|creve|crevaison|pneu|casse|depann|souci mecanique|probleme moteur)/)) return pickOne([
+    'Oh mince ! Vous allez bien ? 🙏 Prenez le temps qu’il faut, la sécurité passe avant tout.',
+    'Merci de nous prévenir. Tenez-nous au courant quand vous pouvez repartir, on adapte le planning de notre côté.',
+    'Aïe… Rien de grave j’espère ? On garde votre créneau au chaud, dites-nous quand vous repartez.'
+  ]);
+  if (has(/(retard|bouchon|embouteill|trafic|circulation|ralenti|travaux|douane|ferry|bloque|neige|meteo|police|controle)/)) {
+    if (c.late > 0) return pickOne([
+      `Merci de prévenir. Avec une arrivée vers ${c.eta}, vous dépasserez le créneau de ${c.deadline}. Je préviens le quai, pas de panique.`,
+      `D’accord, on décale votre créneau. L’équipe vous attendra vers ${c.eta} à ${c.city}.`,
+      `Bien noté. Le créneau de ${c.deadline} sera dépassé, mais on s’organise. Roulez prudemment !`
+    ]);
+    if (c.deadline) return pickOne([
+      `Pas de souci, vous restez dans les temps pour le créneau de ${c.deadline}. Arrivée estimée vers ${c.eta} 👍`,
+      `Merci de l’info ! Ça passe encore avant ${c.deadline}, pas de stress.`,
+      `Aucun problème, on vous attend vers ${c.eta}. Le quai est ouvert jusqu’à ${c.deadline}.`
+    ]);
+    return pickOne([
+      `Merci de prévenir, on vous attend vers ${c.eta}.`,
+      'Pas de souci, prenez votre temps. Prudence sur la route !',
+      `C’est noté, merci ! Arrivée estimée vers ${c.eta} alors.`
+    ]);
+  }
+  if (has(/(pause|repos|dormir|sieste|manger|dejeuner|diner|cafe|station|essence|gasoil|carburant|plein)/)) return pickOne([
+    `Bonne pause ! On vous attend vers ${c.eta}.`,
+    `Profitez-en, c’est important de se reposer. À tout à l’heure à ${c.city} !`,
+    'Pas de problème, bonne pause 😊 Tenez-nous au courant quand vous repartez.'
+  ]);
+  if (has(/(je suis (arrive|la|sur place|devant|a l'entree|au portail)|suis arrive|sur place|devant (le|la|l'|chez|vos|votre)|a l'entree|au portail)/)) {
+    if (c.delivered || c.p > 0.85) return pickOne([
+      `Parfait, bienvenue chez ${c.company} ! Présentez-vous au quai ${c.dock}, on s’occupe du déchargement.`,
+      `Super, on vous a vu arriver 👋 Quai ${c.dock}, reculez dès que le feu passe au vert.`,
+      `Top ! Garez-vous au quai ${c.dock}, un cariste arrive tout de suite.`
+    ]);
+    return `Déjà ? 😄 Notre suivi vous indique encore ${c.remain} de route. Vous êtes sûr d’être au bon endroit ?`;
+  }
+  if (has(/(bientot|dans \d+|d'ici \d+|j'arrive|presque|plus que|\d+ ?min|\d+ ?km|tout pres|proche)/)) return pickOne([
+    `Top, on prépare le quai ${c.dock}. À tout de suite !`,
+    'Bien reçu, l’équipe de déchargement est prévenue 👍',
+    `Parfait ! Quai ${c.dock}, on vous attend.`
+  ]);
+  if (has(/(quai|garer|stationn|parking|adresse|entree|portail|ou (dois|faut)|me presenter|acces|gps)/)) return pickOne([
+    `Présentez-vous à l’accueil poids lourds, puis au quai ${c.dock}. Entrée par le portail principal.`,
+    `Quai ${c.dock}. Il y a un parking camions juste à gauche de l’entrée si vous devez patienter.`,
+    `Suivez le fléchage « Livraisons », c’est le quai ${c.dock}. Gilet obligatoire sur le site 🦺`
+  ]);
+  if (has(/(ferme|ouvert|horaire|jusqu'a quelle|quelle heure|a quelle heure)/)) return c.deadline
+    ? `Le quai est ouvert jusqu’à ${c.deadline}. Votre arrivée estimée est ${c.eta}.`
+    : `On réceptionne jusqu’à 22:00, vous avez de la marge. Arrivée estimée ${c.eta}.`;
+  if (has(/(marchandise|cargaison|palette|colis|chargement|remorque|bon de livraison|cmr|documents?)/)) return pickOne([
+    `Oui, ${c.cargo} est bien attendue. Pensez au bon de livraison signé 📄`,
+    'Tout est prêt pour la réception. Gardez la CMR à portée de main, merci !'
+  ]);
+  if (has(/(merci|super|parfait|top|genial|cool|ok\b|d'accord|ca marche)/)) return pickOne([
+    'Avec plaisir ! Bonne route 🚛', 'Merci à vous, à tout à l’heure.', 'Parfait 👍'
+  ]);
+  if (has(/(bonjour|salut|hello|bonsoir|coucou|hey)/)) return pickOne([
+    `Bonjour ! Tout se passe bien sur la route ? On vous attend vers ${c.eta}.`,
+    `Bonjour${c.driver ? ' ' + c.driver : ''} 👋 Ici ${c.company}. Que puis-je faire pour vous ?`
+  ]);
+  if (has(/(en route|parti|depart|roule|a l'heure|dans les temps|tout va bien|ca roule)/)) return pickOne([
+    `Parfait, merci ! On suit votre camion, arrivée prévue vers ${c.eta}.`,
+    `Super, bonne route ! On vous attend à ${c.city}.`
+  ]);
+  return pickOne([
+    `Bien noté, merci. On vous attend vers ${c.eta} à ${c.city}.`,
+    'D’accord ! N’hésitez pas si besoin, bonne route.',
+    `Reçu 👍 Le quai ${c.dock} vous sera réservé.`
+  ]);
+}
+
+function quickReplies() {
+  const c = chatCtx();
+  const mins = Math.max(5, Math.round(Math.max(0, (etaMs() - Date.now()) / MIN) / 5) * 5);
+  const soon = mins < 60 ? `J'arrive dans ${mins} min` : `J'arrive vers ${c.eta}`;
+  return c.delivered
+    ? ['Je suis arrivé', 'Où dois-je me présenter ?', 'Merci, bonne journée !']
+    : ['Je suis en route 🚛', 'J’aurai du retard', soon, 'Je fais une pause', 'Je suis arrivé', 'Où dois-je me présenter ?'];
+}
+
+function renderChat() {
+  const body = $('chatBody');
+  const msgs = trip.chat || [];
+  let html = `<div class="chat-day">${esc(dayName(msgs[0]?.t || Date.now()))}</div>`;
+  msgs.forEach((m, i) => {
+    html += `<div class="bubble ${m.from}">${esc(m.text)}</div>`;
+    const next = msgs[i + 1];
+    if (!next || next.from !== m.from || next.t - m.t > 5 * MIN) html += `<div class="bubble-time ${m.from}">${fmtTime(m.t)}</div>`;
+  });
+  body.innerHTML = html;
+  if (typingEl) body.appendChild(typingEl);
+  body.scrollTop = body.scrollHeight;
+  $('chatQuick').innerHTML = quickReplies().map((q) => `<button type="button" class="chip">${esc(q)}</button>`).join('');
+}
+
+function openChat() {
+  if (!trip) return;
+  trip.chat = trip.chat || [];
+  if (!trip.chat.length) {
+    const c = chatCtx();
+    trip.chat.push({ from: 'them', t: Math.min(Date.now(), Math.max(trip.start, Date.now() - 60000)),
+      text: `Bonjour${c.driver ? ' ' + c.driver : ''} ! Ici ${c.company}. Nous attendons votre livraison${trip.cargo ? ' de ' + c.cargo : ''} vers ${c.eta}. Bonne route ! 🚛` });
+  }
+  trip.unread = false; saveTrip(); updateUnread();
+  setText('chatName', clientName());
+  setText('chatAvatar', initials(clientName()));
+  setText('chatSub', `Destinataire · ${cityLabel(trip.game, trip.to)}`);
+  renderChat();
+  $('chat').hidden = false;
+}
+function updateUnread() { $('unreadDot').hidden = !(trip && trip.unread); }
+
+function sendChat(text) {
+  text = text.trim();
+  if (!text || !trip) return;
+  trip.chat.push({ from: 'me', text, t: Date.now() });
+  saveTrip(); renderChat();
+  clearTimeout(replyTimer);
+  const answer = autoReply(text);
+  const forTrip = trip;
+  replyTimer = setTimeout(() => {
+    typingEl = el('bubble them typing', '<i></i><i></i><i></i>');
+    if (!$('chat').hidden) renderChat();
+    replyTimer = setTimeout(() => {
+      typingEl = null;
+      if (trip !== forTrip) return;
+      trip.chat.push({ from: 'them', text: answer, t: Date.now() });
+      if ($('chat').hidden) { trip.unread = true; toast(`💬 ${clientName()} vous a répondu`); }
+      saveTrip(); updateUnread();
+      if (!$('chat').hidden) renderChat();
+    }, 900 + Math.min(2600, answer.length * 22));
+  }, 600);
+}
+$('chatForm').addEventListener('submit', (e) => { e.preventDefault(); sendChat($('chatText').value); $('chatText').value = ''; });
+$('chatQuick').addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (b) sendChat(b.textContent); });
 
 // ---------- Démarrage ----------
 paintIcons();

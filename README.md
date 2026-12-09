@@ -20,7 +20,9 @@ Une page web statique, au format téléphone, où l'on saisit soi-même sa livra
   - `+5 min` / `+15 min` : ajoute du retard sans faire « sauter » le camion.
   - `Pause` : le camion s'arrête et le temps de pause s'ajoute au retard.
   - `Livré` : termine la livraison et affiche le reçu.
-- **Ponctualité** : *À l'heure* / *Serré* / *Retard* selon l'heure limite (ou le retard saisi s'il n'y en a pas).
+- **Ponctualité** : *En retard* uniquement si l'arrivée dépasse l'heure limite, *En avance* si l'on arrive avant l'horaire prévu, sinon *À l'heure*.
+- **Sélecteur date/heure maison** (jours + roues heures/minutes), adapté au téléphone.
+- **Messages au client** : conversation avec le destinataire, suggestions rapides et réponses automatiques selon le message (retard, pause, arrivée, quai…) et l'état réel de la livraison.
 - **Reçu** de fin de livraison avec note sur 5 étoiles, puis **historique** et statistiques.
 - **Thème sombre ou clair**, unités et devises par jeu (km/€ pour ETS2, mi/$ pour ATS).
 - **Partage** : un lien contient toute la livraison et permet de l'ouvrir sur un autre appareil.
@@ -46,6 +48,7 @@ js/app.js             logique : modèle temporel, carte, éditeur, historique
 js/icons.js           icônes SVG
 data/cities.js        villes ETS2 / ATS (coordonnées réelles approximatives)
 data/basemap.js       fond de carte hors-ligne de secours
+assets/               icônes de l'application (écran d'accueil)
 vendor/               MapLibre GL JS 4.7.1 (inclus, sans CDN)
 ```
 
