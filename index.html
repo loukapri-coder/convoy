@@ -62,10 +62,9 @@
           </div>
         </div>
         <div class="chips" id="chips">
-          <button class="chip" data-act="delay5"><span data-icon="plus"></span>5 min</button>
-          <button class="chip" data-act="delay15"><span data-icon="plus"></span>15 min</button>
+          <button class="chip chip-strong" data-act="update"><span data-icon="refresh"></span>Mettre à jour</button>
           <button class="chip" data-act="pause" id="chipPause"><span data-icon="pause"></span>Pause</button>
-          <button class="chip chip-strong" data-act="deliver"><span data-icon="check"></span>Livré</button>
+          <button class="chip" data-act="deliver"><span data-icon="check"></span>Livré</button>
         </div>
       </div>
 
@@ -110,8 +109,9 @@
           <div class="kv"><span data-icon="box"></span><span>Cargaison</span><b id="kvCargo">—</b></div>
           <div class="kv"><span data-icon="weight"></span><span>Masse</span><b id="kvMass">—</b></div>
           <div class="kv"><span data-icon="route"></span><span>Distance totale</span><b id="kvDist">—</b></div>
-          <div class="kv"><span data-icon="flag"></span><span>Livrer avant</span><b id="kvDeadline">—</b></div>
-          <div class="kv"><span data-icon="clock"></span><span>Retard cumulé</span><b id="kvDelay">—</b></div>
+          <div class="kv"><span data-icon="flag"></span><span>Heure limite (jeu)</span><b id="kvDeadline">—</b></div>
+          <div class="kv"><span data-icon="clock"></span><span>Marge</span><b id="kvDelay">—</b></div>
+          <div class="kv"><span data-icon="refresh"></span><span>Dernière mise à jour</span><b id="kvUpd">—</b></div>
           <div class="kv total"><span data-icon="wallet"></span><span>Rémunération</span><b id="kvRevenue">—</b></div>
         </div>
 
@@ -164,21 +164,13 @@
         <label class="lbl"><span id="lblRevenue">Rémunération (€)</span><input class="field" id="fRevenue" type="number" step="1" min="0"></label>
       </div>
 
-      <div class="group-title">Horaires</div>
-      <div class="lbl">Départ<button type="button" class="field picker-field" id="fStart"></button></div>
+      <div class="group-title">Mission</div>
+      <label class="lbl"><span id="lblDist">Distance de la mission (km)</span><input class="field" id="fDist" type="number" min="1" step="1" inputmode="numeric" required></label>
       <div class="grid2">
-        <label class="lbl"><span id="lblDist">Distance (km)</span><input class="field" id="fDist" type="number" min="1" step="1"></label>
-        <label class="lbl">Durée (min)<input class="field" id="fDuration" type="number" min="1" step="1"></label>
+        <div class="lbl"><span>Heure limite <span class="opt">jeu</span></span><button type="button" class="field picker-field" id="fDeadline"></button></div>
+        <div class="lbl"><span>ETA du GPS <span class="opt">jeu</span></span><button type="button" class="field picker-field" id="fEta"></button></div>
       </div>
-      <div class="lbl"><span>Livrer avant <span class="opt">facultatif</span></span><button type="button" class="field picker-field" id="fDeadline"></button></div>
-      <div class="lbl">Retard
-        <div class="stepper">
-          <button type="button" data-step="-5">−5</button>
-          <input class="field" id="fDelay" type="number" step="1" value="0">
-          <button type="button" data-step="5">+5</button>
-          <span class="stepper-unit">min</span>
-        </div>
-      </div>
+      <p class="hint">Heures telles qu'affichées dans le jeu. Le camion avance selon les km restants que vous mettez à jour pendant le trajet.</p>
 
       <div class="group-title">Chauffeur &amp; camion</div>
       <div class="grid2">
@@ -211,7 +203,20 @@
     </form>
   </section>
 
-  <!-- Sélecteur date / heure -->
+  <!-- Mise à jour GPS / livraison -->
+  <div class="picker-back upd-back" id="updBack" hidden></div>
+  <div class="picker upd" id="upd" aria-hidden="true">
+    <div class="grabber"></div>
+    <div class="picker-head"><h3 id="updTitle">Mise à jour GPS</h3></div>
+    <label class="lbl" id="updRemWrap"><span id="updRemLbl">Km restants</span><input class="field big-field" id="updRem" type="number" min="0" step="1" inputmode="numeric"></label>
+    <div class="lbl"><span id="updEtaLbl">ETA affichée par le GPS <span class="opt">jeu</span></span><button type="button" class="field picker-field" id="updEta"></button></div>
+    <div class="picker-actions">
+      <button type="button" class="btn btn-secondary" id="updCancel">Annuler</button>
+      <button type="button" class="btn btn-primary" id="updOk">Mettre à jour</button>
+    </div>
+  </div>
+
+  <!-- Sélecteur heure du jeu -->
   <div class="picker-back" id="pickerBack" hidden></div>
   <div class="picker" id="picker" aria-hidden="true">
     <div class="grabber"></div>

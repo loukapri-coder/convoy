@@ -14,14 +14,14 @@ Une page web statique, au format téléphone, où l'on saisit soi-même sa livra
 
 ## Fonctionnalités
 
-- **Saisie manuelle** : villes des deux jeux avec autocomplétion (211 villes ETS2, 173 villes ATS), entreprises, cargaison, masse, rémunération, heure de départ, durée, heure limite et retard.
+- **Saisie manuelle** : villes des deux jeux avec autocomplétion (211 villes ETS2, 173 villes ATS), entreprises, cargaison, masse, rémunération, distance de la mission, heure limite et ETA du GPS **en heure du jeu** (jour + heure).
 - **Carte** avec itinéraire stylisé (courbe générée à partir des deux villes), tracé animé, camion orienté dans le sens de la marche et étiquette d'arrivée.
-- **Temps réel** : la position et l'heure d'arrivée se recalculent en continu.
-  - `+5 min` / `+15 min` : ajoute du retard sans faire « sauter » le camion.
-  - `Pause` : le camion s'arrête et le temps de pause s'ajoute au retard.
-  - `Livré` : termine la livraison et affiche le reçu.
-- **Ponctualité** : *En retard* uniquement si l'arrivée dépasse l'heure limite, *En avance* si l'on arrive avant l'horaire prévu, sinon *À l'heure*.
-- **Sélecteur date/heure maison** (jours + roues heures/minutes), adapté au téléphone.
+- **Position synchronisée sur les km restants** :
+  - `Mettre à jour` : recopier les km restants et l'ETA affichés par le GPS du jeu. Le camion se recale en douceur.
+  - Entre deux mises à jour, le camion continue d'avancer à la vitesse estimée (calculée à partir des deux dernières mises à jour), sans jamais dépasser 90 % de la distance restante.
+  - `Pause` : le camion s'arrête. `Livré` : saisir l'heure de livraison (jeu) et afficher le reçu.
+- **Ponctualité** : *En retard* uniquement si l'ETA dépasse l'heure limite, *En avance* si l'ETA est au moins 15 min (jeu) avant l'heure limite, sinon *À l'heure*.
+- **Sélecteur d'heure du jeu maison** (jour de la semaine + roues heures/minutes), adapté au téléphone.
 - **Messages au client** : conversation avec le destinataire, suggestions rapides et réponses automatiques selon le message (retard, pause, arrivée, quai…) et l'état réel de la livraison.
 - **Reçu** de fin de livraison avec note sur 5 étoiles, puis **historique** et statistiques.
 - **Thème sombre ou clair**, unités et devises par jeu (km/€ pour ETS2, mi/$ pour ATS).
@@ -56,7 +56,7 @@ vendor/               MapLibre GL JS 4.7.1 (inclus, sans CDN)
 
 - **Couleur d'accent** : variable `--accent` en haut de `css/style.css`.
 - **Ajouter une ville** : une ligne `["Nom","Code",lat,lng]` dans `data/cities.js`.
-- **Durée estimée** : `autoFill()` dans `js/app.js`. Par défaut ≈ 4 min de jeu réel pour 60 km.
+- **Vitesse par défaut du camion** (avant la 2ᵉ mise à jour) : `speed()` dans `js/app.js`. Par défaut ≈ 4 min réelles pour 60 km.
 
 ## Crédits
 

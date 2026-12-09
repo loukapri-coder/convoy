@@ -96,47 +96,67 @@ const store = {
 };
 
 let trip = store.get('trip', null);         // livraison en cours
+if (trip && trip.v !== 2) trip = null;       // ancien format (temps réel) abandonné
 let history = store.get('history', []);     // livraisons terminées
 let profile = store.get('profile', { driver: '', truck: '', plate: '', theme: 'dark', game: 'ets2' });
 const saveTrip = () => trip ? store.set('trip', trip) : store.del('trip');
 
-// ---------- Modèle temporel ----------
-// ETA = départ + durée + retard. La progression reste continue :
-// à chaque changement on « ré-ancre » la position actuelle.
-function effDelay(t = Date.now()) {
-  if (!trip) return 0;
-  return trip.delayMin + (trip.status === 'paused' ? (t - trip.pausedAt) / MIN : 0);
+// ---------- Heure du jeu ----------
+// Une heure du jeu = minutes depuis lundi 00:00 (0 … 10079), comme l'horloge d'ETS2/ATS.
+const WEEK = 10080;
+const GDAYS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
+const hhmm = (m) => `${String(Math.floor((m % 1440) / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const fmtGameTime = (m) => m == null ? '—' : hhmm(((m % WEEK) + WEEK) % WEEK);
+const fmtGame = (m) => m == null ? '—' : `${GDAYS[Math.floor((((m % WEEK) + WEEK) % WEEK) / 1440)].slice(0, 3)}. ${fmtGameTime(m)}`;
+// écart signé a − b en minutes de jeu, sur une semaine qui boucle
+const gameDiff = (a, b) => ((((a - b) % WEEK) + WEEK + WEEK / 2) % WEEK) - WEEK / 2;
+
+// ---------- Modèle de progression (km restants) ----------
+// La position vient des km restants saisis. Entre deux mises à jour, le camion
+// continue d'avancer à la vitesse estimée (deux dernières mises à jour), sans
+// jamais dépasser 90 % de la distance restante.
+const lastUpd = () => trip.updates[trip.updates.length - 1];
+const pOf = (rem) => clamp(1 - rem / trip.distance, 0, 1);
+function speed() {
+  const u = trip.updates;
+  if (u.length >= 2) {
+    const a = u[u.length - 2], b = u[u.length - 1];
+    const dt = (b.t - a.t) - (b.pause - a.pause), dp = pOf(b.rem) - pOf(a.rem);
+    if (dt > 20000 && dp > 0) return dp / dt;
+  }
+  // par défaut : ~4 min réelles pour 60 km (rythme moyen dans le jeu)
+  const km = trip.distance * (trip.game === 'ats' ? 1.609 : 1);
+  return 1 / (Math.max(km, 1) * 0.065 * MIN);
 }
-function etaMs(t = Date.now()) { return trip.start + (trip.durationMin + effDelay(t)) * MIN; }
+function modelP(t = Date.now()) {
+  if (trip.status === 'delivered') return 1;
+  if (trip.status === 'paused') return trip.anchor.pPause;
+  const base = pOf(lastUpd().rem), cap = base + 0.9 * (1 - base);
+  return clamp(Math.min(cap, trip.anchor.p + speed() * (t - trip.anchor.t)), 0, 1);
+}
+// glissement doux vers la nouvelle position après une mise à jour
+let glide = null;
 function progressAt(t = Date.now()) {
   if (!trip) return 0;
-  if (trip.status === 'delivered') return 1;
-  if (trip.status === 'paused') return trip.pausedP;
-  if (t <= trip.anchorT) return trip.anchorP;
-  const eta = etaMs(t);
-  if (eta <= trip.anchorT) return 1;
-  return clamp(trip.anchorP + (1 - trip.anchorP) * (t - trip.anchorT) / (eta - trip.anchorT), 0, 1);
+  const target = modelP(t);
+  if (!glide) return target;
+  const k = clamp((performance.now() - glide.start) / 1500, 0, 1);
+  if (k >= 1) { glide = null; return target; }
+  const e = 1 - Math.pow(1 - k, 3);
+  return glide.from + (target - glide.from) * e;
 }
-function rebase(pNow) {
-  const t = Date.now();
-  if (t < trip.start) { trip.anchorP = 0; trip.anchorT = trip.start; }
-  else { trip.anchorP = pNow; trip.anchorT = t; }
-}
+const remainRealMin = (t = Date.now()) => Math.max(0, (1 - progressAt(t)) / speed() / MIN);
 
-// Retard : uniquement si l'arrivée dépasse l'heure limite.
-// En avance : arrivée avant l'horaire prévu (départ + durée). Sinon : à l'heure.
-function punctuality(t = Date.now()) {
-  const delivered = trip.status === 'delivered';
-  const eta = delivered ? trip.deliveredAt : etaMs(t);
-  if (trip.deadline && eta > trip.deadline + 30000) {
-    const late = Math.max(1, Math.round((eta - trip.deadline) / MIN));
-    return { cls: 'late', text: `En retard · ${fmtDur(late)}`, late, ahead: 0 };
-  }
-  const planned = trip.start + trip.durationMin * MIN;
-  const ahead = Math.round((planned - eta) / MIN);
-  if (ahead >= 2) return { cls: '', text: `En avance · ${fmtDur(ahead)}`, late: 0, ahead };
-  return { cls: '', text: "À l'heure", late: 0, ahead: 0 };
+// Retard : seulement si l'ETA (jeu) dépasse l'heure limite (jeu).
+function punctuality() {
+  const eta = trip.status === 'delivered' ? trip.deliveredG : trip.etaG;
+  if (trip.deadlineG == null || eta == null) return { cls: '', text: "À l'heure", late: 0, ahead: 0, margin: null };
+  const m = gameDiff(trip.deadlineG, eta);
+  if (m < 0) return { cls: 'late', text: `En retard · ${fmtDur(-m)}`, late: -m, ahead: 0, margin: m };
+  if (m >= 15) return { cls: '', text: `En avance · ${fmtDur(m)}`, late: 0, ahead: m, margin: m };
+  return { cls: '', text: "À l'heure", late: 0, ahead: 0, margin: m };
 }
+const agoText = (t) => { const m = Math.round((Date.now() - t) / MIN); return m < 1 ? "à l'instant" : `il y a ${fmtDur(m)}`; };
 
 // ---------- Itinéraire fictif ----------
 let route = null; // { coords, cum, total, bbox }
@@ -408,45 +428,45 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 function renderTrip() {
   if (!trip) return;
   const now = Date.now(), g = trip.game;
-  if (trip.status === 'driving' && progressAt(now) >= 1 && etaMs(now) <= now) { completeTrip(etaMs(now)); return; }
-  const p = progressAt(now), eta = trip.status === 'delivered' ? trip.deliveredAt : etaMs(now);
+  const p = progressAt(now), pu = punctuality();
+  const delivered = trip.status === 'delivered';
   const toName = cityLabel(g, trip.to);
   let headline;
-  if (trip.status === 'delivered') headline = `Livré à ${toName}`;
-  else if (now < trip.start) headline = `Départ prévu ${fmtDayTime(trip.start)}`;
-  else if (trip.status === 'paused') headline = 'En pause · l’arrivée est recalculée';
+  if (delivered) headline = `Livré à ${toName}`;
+  else if (trip.status === 'paused') headline = 'En pause';
   else if (p > 0.92) headline = `Arrivée imminente à ${toName}`;
   else headline = `En route vers ${toName}`;
+  if ((delivered ? trip.deliveredG : trip.etaG) != null) headline += ' · heure du jeu';
   setText('headline', headline);
-  const day = fmtDayTime(eta);
-  setText('etaTime', day.includes(' ') ? day.charAt(0).toUpperCase() + day.slice(1) : `Arrivée ${day}`);
-  const remainMin = Math.max(0, (eta - Math.max(now, trip.start)) / MIN);
+  const remain = remainRealMin(now);
+  const etaHtml = delivered
+    ? (trip.deliveredG != null ? `Livré ${fmtGameTime(trip.deliveredG)}` : 'Livré')
+    : trip.etaG != null ? `Arrivée ${fmtGameTime(trip.etaG)}` : `≈ ${fmtDur(remain)}`;
+  const et = $('etaTime'); if (et.innerHTML !== etaHtml) et.innerHTML = etaHtml;
   const remainDist = trip.distance * (1 - p);
-  $('etaSub').innerHTML = trip.status === 'delivered'
+  $('etaSub').innerHTML = delivered
     ? `<b>${fmtDist(trip.distance, g)}</b> parcourus`
-    : `<b>${fmtDur(remainMin)}</b> · ${fmtDist(remainDist, g)} restants`;
-  const pu = punctuality(now);
+    : `${trip.etaG != null ? `<b>≈ ${fmtDur(remain)}</b> · ` : ''}${fmtDist(remainDist, g)} restants`;
   const badge = $('statusBadge');
   badge.className = 'badge ' + (trip.status === 'paused' ? 'neutral' : pu.cls);
   setText('statusBadge', trip.status === 'paused' ? 'En pause' : pu.text);
   $('progressFill').style.width = `${(p * 100).toFixed(2)}%`;
   $('sheetTrip').classList.toggle('paused', trip.status !== 'driving');
   document.body.classList.toggle('paused-map', trip.status !== 'driving');
-  $('step1').className = now >= trip.start ? 'on' : '';
-  $('step2').className = p > 0 && p < 1 ? 'on' : '';
-  $('step3').className = trip.status === 'delivered' ? 'on' : '';
-  // libellé ETA sur la carte
-  destLabelEl.innerHTML = `${esc(toName)}<span class="eta">${fmtTime(eta)}</span>`;
-  // pause / reprise
+  $('step1').className = 'on';
+  $('step2').className = !delivered ? 'on' : '';
+  $('step3').className = delivered ? 'on' : '';
+  destLabelEl.innerHTML = `${esc(toName)}<span class="eta">${trip.etaG != null && !delivered ? fmtGameTime(trip.etaG) : delivered ? '✓' : '≈ ' + fmtDur(remain)}</span>`;
   const cp = $('chipPause');
   const wantPlay = trip.status === 'paused';
   if (cp.dataset.mode !== String(wantPlay)) {
     cp.dataset.mode = String(wantPlay);
     cp.innerHTML = `<span>${wantPlay ? ICONS.play : ICONS.pause}</span>${wantPlay ? 'Reprendre' : 'Pause'}`;
   }
-  const kvD = $('kvDelay'), d = Math.round(effDelay(now));
-  kvD.textContent = d === 0 ? 'Aucun' : d > 0 ? `+${fmtDur(d)}` : `−${fmtDur(-d)}`;
-  kvD.className = pu.late > 0 ? 'late' : '';
+  const kvD = $('kvDelay');
+  kvD.textContent = pu.margin == null ? '—' : pu.margin < 0 ? `${fmtDur(-pu.margin)} de retard` : `${fmtDur(pu.margin)} d'avance`;
+  kvD.className = pu.late > 0 ? 'late' : pu.margin != null ? 'ok' : '';
+  setText('kvUpd', delivered ? '—' : agoText(lastUpd().t));
 }
 
 function renderTripStatic() {
@@ -463,12 +483,12 @@ function renderTripStatic() {
   setText('tlFromSub', [trip.fromCompany, cityRegion(g, trip.from.code)].filter(Boolean).join(' · '));
   setText('tlToCity', cityLabel(g, trip.to));
   setText('tlToSub', [trip.toCompany, cityRegion(g, trip.to.code)].filter(Boolean).join(' · '));
-  setText('tlFromTime', fmtTime(trip.start));
-  setText('tlToTime', trip.deadline ? `avant ${fmtTime(trip.deadline)}` : '—');
+  setText('tlFromTime', '');
+  setText('tlToTime', trip.deadlineG != null ? `avant ${fmtGameTime(trip.deadlineG)}` : '');
   setText('kvCargo', trip.cargo || '—');
   setText('kvMass', fmtMass(trip.mass, g));
   setText('kvDist', fmtDist(trip.distance, g));
-  setText('kvDeadline', trip.deadline ? fmtDayTime(trip.deadline) : 'Libre');
+  setText('kvDeadline', trip.deadlineG != null ? fmtGame(trip.deadlineG) : 'Libre');
   setText('kvRevenue', fmtMoney(trip.revenue, g));
   updateUnread();
 }
@@ -523,37 +543,91 @@ let lastFrame = 0;
 })(0);
 
 // ---------- Actions sur la livraison ----------
-function addDelay(min) {
+function applyUpdate(rem, etaG) {
   if (!trip || trip.status === 'delivered') return;
-  if (trip.status === 'driving') rebase(progressAt());
-  trip.delayMin += min; saveTrip(); renderTrip();
-  toast(`Retard ajouté : +${min} min`);
+  const now = Date.now();
+  if (rem > trip.distance) trip.distance = rem;
+  glide = { from: progressAt(now), start: performance.now() };
+  trip.updates.push({ t: now, rem, pause: trip.pauseTotal });
+  if (trip.updates.length > 50) trip.updates.splice(1, trip.updates.length - 50);
+  if (etaG != null) trip.etaG = etaG;
+  const p = pOf(rem);
+  trip.anchor = { t: now, p, pPause: p };
+  saveTrip(); renderTrip();
+  toast('Position mise à jour');
 }
 function togglePause() {
   if (!trip || trip.status === 'delivered') return;
   const now = Date.now();
   if (trip.status === 'paused') {
-    trip.delayMin += (now - trip.pausedAt) / MIN;
+    trip.pauseTotal += now - trip.pausedAt;
+    trip.anchor = { t: now, p: trip.anchor.pPause, pPause: trip.anchor.pPause };
     trip.status = 'driving';
-    trip.anchorP = trip.pausedP; trip.anchorT = Math.max(now, trip.start);
     toast('Reprise de la route');
   } else {
-    trip.pausedP = progressAt(now); trip.pausedAt = now; trip.status = 'paused';
-    toast('Pause — le retard est comptabilisé');
+    const p = modelP(now);
+    trip.anchor = { t: now, p, pPause: p };
+    trip.pausedAt = now; trip.status = 'paused';
+    toast('Pause : le camion est à l’arrêt');
   }
   saveTrip(); renderTrip();
 }
-function completeTrip(at = Date.now()) {
+function completeTrip(deliveredG) {
   if (!trip) return;
-  if (trip.status === 'paused') { trip.delayMin += (at - trip.pausedAt) / MIN; }
-  trip.status = 'delivered'; trip.deliveredAt = at;
+  const now = Date.now();
+  if (trip.status === 'paused') trip.pauseTotal += now - trip.pausedAt;
+  glide = { from: progressAt(now), start: performance.now() };
+  trip.status = 'delivered'; trip.deliveredAt = now;
+  trip.deliveredG = deliveredG ?? trip.etaG ?? null;
   saveTrip(); renderTrip(); updateMapRoute(true);
-  showReceipt();
+  setTimeout(showReceipt, 900);
 }
+
+// Panneau « Mettre à jour » / « Livré »
+let updMode = 'update', updEtaVal = null;
+function setUpdEta(v) {
+  updEtaVal = v;
+  $('updEta').textContent = v == null ? 'Aucune' : `${GDAYS[Math.floor(v / 1440) % 7]} · ${fmtGameTime(v)}`;
+  $('updEta').classList.toggle('is-empty', v == null);
+}
+function openUpdate(mode) {
+  if (!trip || trip.status === 'delivered') return;
+  updMode = mode;
+  const deliver = mode === 'deliver';
+  setText('updTitle', deliver ? 'Livraison terminée' : 'Mise à jour GPS');
+  $('updRemWrap').hidden = deliver;
+  setText('updRemLbl', `${GAMES[trip.game].unit === 'km' ? 'Km' : 'Miles'} restants (GPS)`);
+  $('updEtaLbl').innerHTML = deliver ? 'Heure de livraison <span class="opt">jeu</span>' : 'ETA affichée par le GPS <span class="opt">jeu</span>';
+  setText('updOk', deliver ? 'Confirmer la livraison' : 'Mettre à jour');
+  $('updRem').value = Math.round(trip.distance * (1 - progressAt()));
+  setUpdEta(deliver ? (trip.etaG ?? trip.deadlineG ?? null) : trip.etaG ?? null);
+  $('updBack').hidden = false;
+  $('upd').classList.add('open'); $('upd').setAttribute('aria-hidden', 'false');
+  if (!deliver) setTimeout(() => { $('updRem').focus(); $('updRem').select(); }, 350);
+}
+function closeUpdate() {
+  $('upd').classList.remove('open'); $('upd').setAttribute('aria-hidden', 'true');
+  $('updBack').hidden = true; $('updRem').blur();
+}
+$('updBack').onclick = closeUpdate;
+$('updCancel').onclick = closeUpdate;
+$('updEta').onclick = () => openPicker({
+  title: updMode === 'deliver' ? 'Heure de livraison' : 'ETA du GPS',
+  value: updEtaVal ?? trip.etaG ?? trip.deadlineG, clearable: updMode !== 'deliver', onDone: setUpdEta
+});
+$('updOk').onclick = () => {
+  if (updMode === 'deliver') { closeUpdate(); completeTrip(updEtaVal); return; }
+  const rem = Number($('updRem').value);
+  if ($('updRem').value === '' || !isFinite(rem) || rem < 0) { toast('Indiquez les km restants'); return; }
+  closeUpdate();
+  if (rem === 0) { completeTrip(updEtaVal); return; }
+  applyUpdate(rem, updEtaVal);
+};
+$('updRem').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('updOk').click(); } });
 
 $('chips').addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]'); if (!b) return;
-  ({ delay5: () => addDelay(5), delay15: () => addDelay(15), pause: togglePause, deliver: () => completeTrip() })[b.dataset.act]();
+  ({ update: () => openUpdate('update'), pause: togglePause, deliver: () => openUpdate('deliver') })[b.dataset.act]();
 });
 $('btnRecenter').onclick = () => fitRoute(true, true);
 $('btnMessage').onclick = () => openChat();
@@ -567,11 +641,11 @@ $('btnEdit').onclick = () => openEditor(true);
 let rating = 5;
 function showReceipt() {
   const g = trip.game, pu = punctuality();
-  setText('rcSub', `${cityLabel(g, trip.to)} · ${fmtDayTime(trip.deliveredAt)}`);
+  setText('rcSub', `${cityLabel(g, trip.to)}${trip.deliveredG != null ? ' · ' + fmtGame(trip.deliveredG) + ' (jeu)' : ''}`);
   setText('rcAmount', fmtMoney(trip.revenue || 0, g));
   setText('rcRoute', `${cityLabel(g, trip.from)} → ${cityLabel(g, trip.to)}`);
   setText('rcDist', fmtDist(trip.distance, g));
-  setText('rcDuration', fmtDur((trip.deliveredAt - trip.start) / MIN));
+  setText('rcDuration', `${fmtDur((trip.deliveredAt - trip.startedAt) / MIN)} (réel)`);
   const pc = $('rcPunct');
   pc.textContent = pu.text;
   pc.className = pu.late > 0 ? 'late' : 'ok';
@@ -588,7 +662,7 @@ $('btnFinish').onclick = () => {
     const pu = punctuality();
     history.unshift({
       id: Date.now(), game: trip.game, from: trip.from, to: trip.to, fromCompany: trip.fromCompany, toCompany: trip.toCompany,
-      cargo: trip.cargo, mass: trip.mass, revenue: trip.revenue, distance: trip.distance, start: trip.start,
+      cargo: trip.cargo, mass: trip.mass, revenue: trip.revenue, distance: trip.distance, start: trip.startedAt,
       deliveredAt: trip.deliveredAt, late: pu.late, ahead: pu.ahead, rating
     });
     history = history.slice(0, 200);
@@ -656,7 +730,7 @@ $('btnShare').onclick = async () => {
   if (!trip) { toast('Aucune livraison à partager'); return; }
   const { chat, unread, ...shareable } = trip;
   const url = `${location.origin}${location.pathname}#d=${encodeTrip(shareable)}`;
-  const text = `Livraison ${cityLabel(trip.game, trip.from)} → ${cityLabel(trip.game, trip.to)} · arrivée ${fmtTime(etaMs())}`;
+  const text = `Livraison ${cityLabel(trip.game, trip.from)} → ${cityLabel(trip.game, trip.to)}${trip.etaG != null ? ' · arrivée ' + fmtGameTime(trip.etaG) + ' (jeu)' : ''}`;
   try {
     if (navigator.share) await navigator.share({ title: 'Convoy', text, url });
     else { await navigator.clipboard.writeText(url); toast('Lien de suivi copié'); }
@@ -664,7 +738,7 @@ $('btnShare').onclick = async () => {
 };
 
 // ---------- Éditeur ----------
-let formGame = profile.game, autoDist = true, autoDur = true, editing = false;
+let formGame = profile.game, autoDist = true, editing = false;
 const F = (id) => $(id);
 function setFormGame(g) {
   formGame = g;
@@ -677,7 +751,7 @@ document.querySelectorAll('#gameSeg button').forEach((b) => b.onclick = () => {
   if (b.dataset.game === formGame) return;
   setFormGame(b.dataset.game);
   F('fFrom').value = ''; F('fTo').value = '';
-  autoDist = autoDur = true; F('fDist').value = ''; F('fDuration').value = '';
+  autoDist = true; F('fDist').value = '';
 });
 
 function autoFill() {
@@ -686,12 +760,8 @@ function autoFill() {
   const km = haversineKm(a, b) * 1.28;
   const dist = formGame === 'ets2' ? km : km / 1.609;
   if (autoDist) F('fDist').value = Math.round(dist);
-  const distKm = (Number(F('fDist').value) || dist) * (formGame === 'ets2' ? 1 : 1.609);
-  // ~ temps réel de jeu (échelle du jeu) : environ 4 min pour 60 km
-  if (autoDur) F('fDuration').value = Math.max(5, Math.round(distKm * 0.065));
 }
 F('fDist').addEventListener('input', () => { autoDist = !F('fDist').value; autoFill(); });
-F('fDuration').addEventListener('input', () => { autoDur = !F('fDuration').value; });
 
 function openEditor(edit) {
   editing = edit && !!trip;
@@ -706,15 +776,13 @@ function openEditor(edit) {
   F('fCargo').value = src?.cargo || '';
   F('fMass').value = src?.mass ?? '';
   F('fRevenue').value = src?.revenue ?? '';
-  setPickerField('fStart', src ? src.start : Math.ceil(Date.now() / MIN) * MIN);
   F('fDist').value = src ? Math.round(src.distance) : '';
-  F('fDuration').value = src ? Math.round(src.durationMin) : '';
-  setPickerField('fDeadline', src?.deadline || null);
-  F('fDelay').value = src ? Math.round(effDelay()) : 0;
+  setPickerField('fDeadline', src?.deadlineG ?? null);
+  setPickerField('fEta', src?.etaG ?? null);
   F('fDriver').value = src?.driver ?? profile.driver;
   F('fPlate').value = src?.plate ?? profile.plate;
   F('fTruck').value = src?.truck ?? profile.truck;
-  autoDist = !src; autoDur = !src;
+  autoDist = !src;
   $('editor').hidden = false;
   $('editor').querySelector('.screen-body').scrollTop = 0;
 }
@@ -731,7 +799,6 @@ $('homeRecents').addEventListener('click', (e) => {
   autoFill();
 });
 $('btnSwap').onclick = () => { const a = F('fFrom').value; F('fFrom').value = F('fTo').value; F('fTo').value = a; autoFill(); };
-document.querySelectorAll('[data-step]').forEach((b) => b.onclick = () => { F('fDelay').value = (Number(F('fDelay').value) || 0) + Number(b.dataset.step); });
 
 // Autocomplétion des villes
 function setupAC(inputId, listId) {
@@ -774,62 +841,48 @@ $('form').addEventListener('submit', (e) => {
   if (!to) { toast('Ville de destination inconnue'); F('fTo').focus(); return; }
   if (from === to || (from.name === to.name && from.code === to.code)) { toast('Départ et destination identiques'); return; }
   autoFill();
-  const start = formTimes.fStart || Date.now();
   const num = (id) => F(id).value === '' ? null : Number(F(id).value);
+  const distance = num('fDist');
+  if (!distance || distance <= 0) { toast('Indiquez la distance de la mission'); F('fDist').focus(); return; }
   const data = {
     game: formGame, from, to,
     fromCompany: F('fFromCo').value.trim(), toCompany: F('fToCo').value.trim(),
     cargo: F('fCargo').value.trim(), mass: num('fMass'), revenue: num('fRevenue'),
-    start, distance: num('fDist') || 1, durationMin: Math.max(1, num('fDuration') || 1),
-    deadline: formTimes.fDeadline || null,
+    distance, deadlineG: formTimes.fDeadline, etaG: formTimes.fEta,
     driver: F('fDriver').value.trim(), truck: F('fTruck').value.trim(), plate: F('fPlate').value.trim().toUpperCase()
   };
-  const delay = Number(F('fDelay').value) || 0;
   // Mémorise le profil pour les prochaines fois
   profile = { ...profile, driver: data.driver, truck: data.truck, plate: data.plate, game: formGame };
   store.set('profile', profile);
-
+  const now = Date.now();
   if (editing && trip && trip.status !== 'delivered') {
-    const pNow = progressAt();
-    const wasPaused = trip.status === 'paused';
-    Object.assign(trip, data, { delayMin: delay });
-    if (wasPaused) { trip.pausedAt = Date.now(); trip.pausedP = pNow; }
-    else rebase(pNow);
+    const pNow = progressAt(now);
+    const distChanged = data.distance !== trip.distance;
+    Object.assign(trip, data);
+    if (distChanged) trip.updates.push({ t: now, rem: Math.round((1 - pNow) * trip.distance), pause: trip.pauseTotal });
+    trip.anchor = { t: now, p: pNow, pPause: pNow };
   } else {
-    trip = { ...data, delayMin: delay, status: 'driving', anchorP: 0, anchorT: start, pausedAt: 0, pausedP: 0, deliveredAt: 0 };
-    if (Date.now() > start) {
-      // départ dans le passé : position cohérente avec le temps écoulé
-      trip.anchorP = 0; trip.anchorT = start;
-    }
+    trip = { v: 2, ...data, status: 'driving', startedAt: now, updates: [{ t: now, rem: distance, pause: 0 }],
+      anchor: { t: now, p: 0, pPause: 0 }, pauseTotal: 0, pausedAt: 0, deliveredAt: 0, deliveredG: null, chat: [] };
   }
   saveTrip();
   $('editor').hidden = true;
   renderAll();
 });
 
-// ---------- Sélecteur date / heure (maison) ----------
-const formTimes = { fStart: null, fDeadline: null };
+// ---------- Sélecteur d'heure du jeu (jour de la semaine + heure) ----------
+const formTimes = { fDeadline: null, fEta: null };
 const ITEM_H = 44;
-const dayStart = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
-const dayDiffFromToday = (ms) => Math.round((dayStart(ms) - dayStart(Date.now())) / 86400000);
-function dayName(ms, long = false) {
-  const diff = dayDiffFromToday(ms);
-  if (diff === 0) return "Aujourd'hui";
-  if (diff === 1) return 'Demain';
-  if (diff === -1) return 'Hier';
-  const s = new Date(ms).toLocaleDateString('fr-FR', long ? { weekday: 'long', day: 'numeric', month: 'long' } : { weekday: 'short', day: 'numeric', month: 'short' });
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
-function setPickerField(id, ms) {
-  formTimes[id] = ms;
+function setPickerField(id, v) {
+  formTimes[id] = v;
   const b = $(id);
-  b.textContent = ms ? `${dayName(ms)} · ${fmtTime(ms)}` : 'Aucune';
-  b.classList.toggle('is-empty', !ms);
+  b.textContent = v == null ? 'Aucune' : fmtGame(v);
+  b.classList.toggle('is-empty', v == null);
 }
-$('fStart').onclick = () => openPicker('fStart', 'Départ', false);
-$('fDeadline').onclick = () => openPicker('fDeadline', 'Livrer avant', true);
+$('fDeadline').onclick = () => openPicker({ title: 'Heure limite (jeu)', value: formTimes.fDeadline ?? (formTimes.fEta != null ? formTimes.fEta + 120 : null), clearable: true, onDone: (v) => setPickerField('fDeadline', v) });
+$('fEta').onclick = () => openPicker({ title: 'ETA du GPS (jeu)', value: formTimes.fEta ?? (formTimes.fDeadline != null ? formTimes.fDeadline - 120 : null), clearable: true, onDone: (v) => setPickerField('fEta', v) });
 
-const picker = { id: null, day: 0, h: 0, m: 0 };
+const picker = { day: 0, h: 12, m: 0, onDone: null };
 function buildWheel(el, count, step, kind) {
   el.innerHTML = '<div class="wheel-pad"></div>' +
     Array.from({ length: count }, (_, i) => `<div class="wheel-item" data-v="${i * step}">${String(i * step).padStart(2, '0')}</div>`).join('') +
@@ -845,21 +898,10 @@ function buildWheel(el, count, step, kind) {
 }
 buildWheel($('wheelH'), 24, 1, 'h');
 buildWheel($('wheelM'), 12, 5, 'm');
-
+$('pickerDays').classList.add('week');
 function renderDays() {
-  const today = dayStart(Date.now());
-  const days = [];
-  for (let i = -1; i <= 20; i++) days.push(today + i * 86400000);
-  if (!days.includes(picker.day)) days.push(picker.day), days.sort((a, b) => a - b);
-  $('pickerDays').innerHTML = days.map((d) => {
-    const diff = dayDiffFromToday(d), dt = new Date(d);
-    const top = diff === 0 ? 'Auj.' : diff === 1 ? 'Dem.' : diff === -1 ? 'Hier' : dt.toLocaleDateString('fr-FR', { weekday: 'short' }).replace('.', '');
-    return `<button type="button" class="day-chip ${d === picker.day ? 'sel' : ''}" data-day="${d}">
-      <span>${top}</span><b>${dt.getDate()}</b><span>${dt.toLocaleDateString('fr-FR', { month: 'short' }).replace('.', '')}</span></button>`;
-  }).join('');
-  // centre le jour choisi sans faire défiler le reste de l'app
-  const box = $('pickerDays'), sel = box.querySelector('.sel');
-  if (sel) box.scrollLeft = sel.offsetLeft - box.clientWidth / 2 + sel.offsetWidth / 2;
+  $('pickerDays').innerHTML = GDAYS.map((d, i) =>
+    `<button type="button" class="day-chip ${i === picker.day ? 'sel' : ''}" data-day="${i}"><b>${d.slice(0, 3)}</b></button>`).join('');
 }
 $('pickerDays').addEventListener('click', (e) => {
   const b = e.target.closest('[data-day]'); if (!b) return;
@@ -867,19 +909,16 @@ $('pickerDays').addEventListener('click', (e) => {
   $('pickerDays').querySelectorAll('.day-chip').forEach((c) => c.classList.toggle('sel', c === b));
   updatePickerSummary();
 });
-const pickerValue = () => { const d = new Date(picker.day); d.setHours(picker.h, picker.m, 0, 0); return d.getTime(); };
+const pickerValue = () => picker.day * 1440 + picker.h * 60 + picker.m;
 function updatePickerSummary() {
-  const v = pickerValue();
-  $('pickerSummary').innerHTML = `${esc(dayName(v, true))} à <b>${fmtTime(v)}</b>`;
+  $('pickerSummary').innerHTML = `${GDAYS[picker.day]} à <b>${hhmm(pickerValue())}</b> · heure du jeu`;
 }
-function openPicker(id, title, clearable) {
-  picker.id = id;
-  const base = formTimes[id] || (id === 'fDeadline' && formTimes.fStart ? formTimes.fStart + 2 * 3600000 : Date.now());
-  const rounded = Math.round(base / (5 * MIN)) * 5 * MIN;
-  const d = new Date(rounded);
-  picker.day = dayStart(rounded); picker.h = d.getHours(); picker.m = d.getMinutes();
+function openPicker({ title, value, clearable, onDone }) {
+  const v = value == null ? 12 * 60 : ((Math.round(value / 5) * 5) % WEEK + WEEK) % WEEK;
+  picker.day = Math.floor(v / 1440); picker.h = Math.floor((v % 1440) / 60); picker.m = v % 60;
+  picker.onDone = onDone;
   setText('pickerTitle', title);
-  $('pickerNow').hidden = id !== 'fStart';
+  $('pickerNow').hidden = true;
   $('pickerClear').hidden = !clearable;
   renderDays(); updatePickerSummary();
   $('pickerBack').hidden = false;
@@ -894,9 +933,8 @@ function closePicker() {
   $('pickerBack').hidden = true;
 }
 $('pickerBack').onclick = closePicker;
-$('pickerOk').onclick = () => { setPickerField(picker.id, pickerValue()); closePicker(); };
-$('pickerClear').onclick = () => { setPickerField(picker.id, null); closePicker(); };
-$('pickerNow').onclick = () => { setPickerField(picker.id, Math.floor(Date.now() / MIN) * MIN); closePicker(); };
+$('pickerOk').onclick = () => { picker.onDone && picker.onDone(pickerValue()); closePicker(); };
+$('pickerClear').onclick = () => { picker.onDone && picker.onDone(null); closePicker(); };
 
 // ---------- Conversation avec le client ----------
 let replyTimer = null, typingEl = null;
@@ -905,14 +943,16 @@ const pickOne = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const dockNo = () => 1 + (hashStr((trip.toCompany || '') + trip.to.name) % 14);
 
 function chatCtx() {
-  const now = Date.now();
-  const eta = trip.status === 'delivered' ? trip.deliveredAt : etaMs(now);
-  const pu = punctuality(now);
+  const now = Date.now(), pu = punctuality();
+  const delivered = trip.status === 'delivered';
+  const remain = fmtDur(remainRealMin(now));
+  const etaG = delivered ? trip.deliveredG : trip.etaG;
   return {
-    eta: fmtTime(eta), city: cityLabel(trip.game, trip.to), company: clientName(),
-    deadline: trip.deadline ? fmtTime(trip.deadline) : null,
-    dock: dockNo(), remain: fmtDur(Math.max(0, (eta - Math.max(now, trip.start)) / MIN)),
-    late: pu.late, p: progressAt(now), delivered: trip.status === 'delivered',
+    // « vers 14:20 » (heure du jeu) si l'ETA est connue, sinon « d'ici 12 min » (réel)
+    eta: etaG != null ? `vers ${fmtGameTime(etaG)}` : `d'ici ${remain}`,
+    city: cityLabel(trip.game, trip.to), company: clientName(),
+    deadline: trip.deadlineG != null ? fmtGameTime(trip.deadlineG) : null,
+    dock: dockNo(), remain, late: pu.late, p: progressAt(now), delivered,
     cargo: trip.cargo ? trip.cargo.toLowerCase() : 'la marchandise',
     driver: (trip.driver || '').split(' ')[0]
   };
@@ -929,23 +969,23 @@ function autoReply(text) {
   ]);
   if (has(/(retard|bouchon|embouteill|trafic|circulation|ralenti|travaux|douane|ferry|bloque|neige|meteo|police|controle)/)) {
     if (c.late > 0) return pickOne([
-      `Merci de prévenir. Avec une arrivée vers ${c.eta}, vous dépasserez le créneau de ${c.deadline}. Je préviens le quai, pas de panique.`,
-      `D’accord, on décale votre créneau. L’équipe vous attendra vers ${c.eta} à ${c.city}.`,
+      `Merci de prévenir. Avec une arrivée ${c.eta}, vous dépasserez le créneau de ${c.deadline}. Je préviens le quai, pas de panique.`,
+      `D’accord, on décale votre créneau. L’équipe vous attendra ${c.eta} à ${c.city}.`,
       `Bien noté. Le créneau de ${c.deadline} sera dépassé, mais on s’organise. Roulez prudemment !`
     ]);
     if (c.deadline) return pickOne([
-      `Pas de souci, vous restez dans les temps pour le créneau de ${c.deadline}. Arrivée estimée vers ${c.eta} 👍`,
+      `Pas de souci, vous restez dans les temps pour le créneau de ${c.deadline}. Arrivée estimée ${c.eta} 👍`,
       `Merci de l’info ! Ça passe encore avant ${c.deadline}, pas de stress.`,
-      `Aucun problème, on vous attend vers ${c.eta}. Le quai est ouvert jusqu’à ${c.deadline}.`
+      `Aucun problème, on vous attend ${c.eta}. Le quai est ouvert jusqu’à ${c.deadline}.`
     ]);
     return pickOne([
-      `Merci de prévenir, on vous attend vers ${c.eta}.`,
+      `Merci de prévenir, on vous attend ${c.eta}.`,
       'Pas de souci, prenez votre temps. Prudence sur la route !',
-      `C’est noté, merci ! Arrivée estimée vers ${c.eta} alors.`
+      `C’est noté, merci ! Arrivée estimée ${c.eta} alors.`
     ]);
   }
   if (has(/(pause|repos|dormir|sieste|manger|dejeuner|diner|cafe|station|essence|gasoil|carburant|plein)/)) return pickOne([
-    `Bonne pause ! On vous attend vers ${c.eta}.`,
+    `Bonne pause ! On vous attend ${c.eta}.`,
     `Profitez-en, c’est important de se reposer. À tout à l’heure à ${c.city} !`,
     'Pas de problème, bonne pause 😊 Tenez-nous au courant quand vous repartez.'
   ]);
@@ -968,7 +1008,7 @@ function autoReply(text) {
     `Suivez le fléchage « Livraisons », c’est le quai ${c.dock}. Gilet obligatoire sur le site 🦺`
   ]);
   if (has(/(ferme|ouvert|horaire|jusqu'a quelle|quelle heure|a quelle heure)/)) return c.deadline
-    ? `Le quai est ouvert jusqu’à ${c.deadline}. Votre arrivée estimée est ${c.eta}.`
+    ? `Le quai est ouvert jusqu’à ${c.deadline}. Votre arrivée estimée : ${c.eta}.`
     : `On réceptionne jusqu’à 22:00, vous avez de la marge. Arrivée estimée ${c.eta}.`;
   if (has(/(marchandise|cargaison|palette|colis|chargement|remorque|bon de livraison|cmr|documents?)/)) return pickOne([
     `Oui, ${c.cargo} est bien attendue. Pensez au bon de livraison signé 📄`,
@@ -978,15 +1018,15 @@ function autoReply(text) {
     'Avec plaisir ! Bonne route 🚛', 'Merci à vous, à tout à l’heure.', 'Parfait 👍'
   ]);
   if (has(/(bonjour|salut|hello|bonsoir|coucou|hey)/)) return pickOne([
-    `Bonjour ! Tout se passe bien sur la route ? On vous attend vers ${c.eta}.`,
+    `Bonjour ! Tout se passe bien sur la route ? On vous attend ${c.eta}.`,
     `Bonjour${c.driver ? ' ' + c.driver : ''} 👋 Ici ${c.company}. Que puis-je faire pour vous ?`
   ]);
   if (has(/(en route|parti|depart|roule|a l'heure|dans les temps|tout va bien|ca roule)/)) return pickOne([
-    `Parfait, merci ! On suit votre camion, arrivée prévue vers ${c.eta}.`,
+    `Parfait, merci ! On suit votre camion, arrivée prévue ${c.eta}.`,
     `Super, bonne route ! On vous attend à ${c.city}.`
   ]);
   return pickOne([
-    `Bien noté, merci. On vous attend vers ${c.eta} à ${c.city}.`,
+    `Bien noté, merci. On vous attend ${c.eta} à ${c.city}.`,
     'D’accord ! N’hésitez pas si besoin, bonne route.',
     `Reçu 👍 Le quai ${c.dock} vous sera réservé.`
   ]);
@@ -994,8 +1034,8 @@ function autoReply(text) {
 
 function quickReplies() {
   const c = chatCtx();
-  const mins = Math.max(5, Math.round(Math.max(0, (etaMs() - Date.now()) / MIN) / 5) * 5);
-  const soon = mins < 60 ? `J'arrive dans ${mins} min` : `J'arrive vers ${c.eta}`;
+  const mins = Math.max(5, Math.round(remainRealMin() / 5) * 5);
+  const soon = mins < 60 ? `J'arrive dans ${mins} min` : `J'arrive ${c.eta}`;
   return c.delivered
     ? ['Je suis arrivé', 'Où dois-je me présenter ?', 'Merci, bonne journée !']
     : ['Je suis en route 🚛', 'J’aurai du retard', soon, 'Je fais une pause', 'Je suis arrivé', 'Où dois-je me présenter ?'];
@@ -1004,7 +1044,9 @@ function quickReplies() {
 function renderChat() {
   const body = $('chatBody');
   const msgs = trip.chat || [];
-  let html = `<div class="chat-day">${esc(dayName(msgs[0]?.t || Date.now()))}</div>`;
+  const d0 = msgs[0]?.t || Date.now();
+  const dayLbl = new Date(d0).toDateString() === new Date().toDateString() ? "Aujourd'hui" : new Date(d0).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  let html = `<div class="chat-day">${esc(dayLbl)}</div>`;
   msgs.forEach((m, i) => {
     html += `<div class="bubble ${m.from}">${esc(m.text)}</div>`;
     const next = msgs[i + 1];
@@ -1021,8 +1063,8 @@ function openChat() {
   trip.chat = trip.chat || [];
   if (!trip.chat.length) {
     const c = chatCtx();
-    trip.chat.push({ from: 'them', t: Math.min(Date.now(), Math.max(trip.start, Date.now() - 60000)),
-      text: `Bonjour${c.driver ? ' ' + c.driver : ''} ! Ici ${c.company}. Nous attendons votre livraison${trip.cargo ? ' de ' + c.cargo : ''} vers ${c.eta}. Bonne route ! 🚛` });
+    trip.chat.push({ from: 'them', t: Math.min(Date.now(), Math.max(trip.startedAt, Date.now() - 60000)),
+      text: `Bonjour${c.driver ? ' ' + c.driver : ''} ! Ici ${c.company}. Nous attendons votre livraison${trip.cargo ? ' de ' + c.cargo : ''} ${c.eta}. Bonne route ! 🚛` });
   }
   trip.unread = false; saveTrip(); updateUnread();
   setText('chatName', clientName());
@@ -1064,7 +1106,7 @@ paintIcons();
   if (m) {
     try {
       const t = decodeTrip(m[1]);
-      if (t && t.from && t.to) { trip = t; saveTrip(); }
+      if (t && t.v === 2 && t.from && t.to) { trip = { chat: [], ...t }; saveTrip(); }
     } catch { toast('Lien de suivi invalide'); }
     window.history.replaceState(null, '', location.pathname + location.search);
   }

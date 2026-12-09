@@ -132,7 +132,7 @@ svg { width: 100%; height: 100%; display: block; }
 .sheet-head { padding: 0 18px 4px; flex: none; }
 .headline { color: var(--muted); font-size: 14px; font-weight: 600; }
 .eta-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 2px; }
-.eta-time { font-size: 34px; font-weight: 800; letter-spacing: -.035em; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.eta-time { white-space: nowrap; font-size: 31px; font-weight: 800; letter-spacing: -.035em; font-variant-numeric: tabular-nums; line-height: 1.1; }
 .eta-sub { color: var(--muted); font-size: 15px; margin-top: 2px; font-variant-numeric: tabular-nums; }
 .eta-sub b { color: var(--text); font-weight: 600; }
 
@@ -449,3 +449,16 @@ svg { width: 100%; height: 100%; display: block; }
 
 /* sonde pour mesurer la zone de sécurité iOS */
 .safe-probe { position: absolute; visibility: hidden; height: env(safe-area-inset-bottom, 0px); width: 1px; }
+
+/* ---------- Mode km restants ---------- */
+.hint { font-size: 13px; color: var(--muted); line-height: 1.45; margin: 2px 2px 0; }
+.game-tag { font-size: 13px; font-weight: 700; letter-spacing: 0; color: var(--muted); margin-left: 6px; vertical-align: middle; text-transform: uppercase; }
+.upd-back { z-index: 46; }
+.picker.upd { z-index: 47; }
+.big-field { font-size: 28px; font-weight: 800; padding: 14px 16px; font-variant-numeric: tabular-nums; }
+.days.week .day-chip { width: auto; flex: 1; min-width: 0; padding: 10px 0; }
+.days.week { margin: 0 0 14px; padding: 0 0 6px; overflow: visible; gap: 6px; }
+.days.week .day-chip b { font-size: 15px; }
+/* panneaux fermés : invisibles et sans clic */
+.picker:not(.open) { pointer-events: none; visibility: hidden; transition: transform .32s var(--ease), visibility 0s linear .32s; }
+.picker.open { visibility: visible; transition: transform .32s var(--ease), visibility 0s; }
