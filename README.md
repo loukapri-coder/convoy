@@ -1,0 +1,63 @@
+# Convoy
+
+Suivi de livraison « façon VTC » pour **Euro Truck Simulator 2** et **American Truck Simulator**.
+Une page web statique, au format téléphone, où l'on saisit soi-même sa livraison : départ, destination, cargaison, horaires, retard. Convoy affiche ensuite le camion qui avance en temps réel sur un itinéraire fictif, l'heure d'arrivée, la ponctualité et un reçu en fin de mission.
+
+<p>
+  <img src="docs/suivi.jpg" width="200" alt="Suivi">
+  <img src="docs/details.jpg" width="200" alt="Détails">
+  <img src="docs/recu.jpg" width="200" alt="Reçu">
+  <img src="docs/clair.jpg" width="200" alt="Thème clair">
+</p>
+
+> Projet de fan non officiel, gratuit et à usage personnel. Aucun lien avec SCS Software ni avec une application de VTC.
+
+## Fonctionnalités
+
+- **Saisie manuelle** : villes des deux jeux avec autocomplétion (211 villes ETS2, 173 villes ATS), entreprises, cargaison, masse, rémunération, heure de départ, durée, heure limite et retard.
+- **Carte** avec itinéraire stylisé (courbe générée à partir des deux villes), tracé animé, camion orienté dans le sens de la marche et étiquette d'arrivée.
+- **Temps réel** : la position et l'heure d'arrivée se recalculent en continu.
+  - `+5 min` / `+15 min` : ajoute du retard sans faire « sauter » le camion.
+  - `Pause` : le camion s'arrête et le temps de pause s'ajoute au retard.
+  - `Livré` : termine la livraison et affiche le reçu.
+- **Ponctualité** : *À l'heure* / *Serré* / *Retard* selon l'heure limite (ou le retard saisi s'il n'y en a pas).
+- **Reçu** de fin de livraison avec note sur 5 étoiles, puis **historique** et statistiques.
+- **Thème sombre ou clair**, unités et devises par jeu (km/€ pour ETS2, mi/$ pour ATS).
+- **Partage** : un lien contient toute la livraison et permet de l'ouvrir sur un autre appareil.
+- **PWA** : installable sur l'écran d'accueil du téléphone.
+
+Toutes les données restent dans le navigateur (localStorage). Aucun serveur, aucun compte.
+
+## Mise en ligne sur GitHub Pages
+
+1. Crée un dépôt (par exemple `convoy`) et envoie-y le contenu de ce dossier.
+2. Va dans **Settings → Pages**, choisis **Deploy from a branch**, puis la branche `main` et le dossier `/ (root)`.
+3. Après une minute environ, le site est disponible sur `https://<ton-pseudo>.github.io/convoy/`.
+4. Sur ton téléphone, ouvre l'adresse puis **Partager → Sur l'écran d'accueil** (iOS) ou **⋮ → Installer l'application** (Android).
+
+En local, n'importe quel petit serveur suffit, par exemple `python3 -m http.server` dans ce dossier.
+
+## Structure
+
+```
+index.html            page unique
+css/style.css         styles (thèmes sombre et clair)
+js/app.js             logique : modèle temporel, carte, éditeur, historique
+js/icons.js           icônes SVG
+data/cities.js        villes ETS2 / ATS (coordonnées réelles approximatives)
+data/basemap.js       fond de carte hors-ligne de secours
+vendor/               MapLibre GL JS 4.7.1 (inclus, sans CDN)
+```
+
+## Personnaliser
+
+- **Couleur d'accent** : variable `--accent` en haut de `css/style.css`.
+- **Ajouter une ville** : une ligne `["Nom","Code",lat,lng]` dans `data/cities.js`.
+- **Durée estimée** : `autoFill()` dans `js/app.js`. Par défaut ≈ 4 min de jeu réel pour 60 km.
+
+## Crédits
+
+- Carte : [MapLibre GL JS](https://maplibre.org/) (BSD-3), tuiles © [CARTO](https://carto.com/attributions) et © les contributeurs [OpenStreetMap](https://www.openstreetmap.org/copyright).
+- Fond de secours : [Natural Earth](https://www.naturalearthdata.com/) (domaine public) via `world-atlas` / `us-atlas`.
+- Police : [Inter](https://rsms.me/inter/) (OFL).
+- Euro Truck Simulator 2 et American Truck Simulator sont des marques de SCS Software.
