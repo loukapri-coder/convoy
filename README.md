@@ -18,7 +18,7 @@ Une page web statique, au format téléphone, où l'on saisit soi-même sa livra
 - **Carte** avec itinéraire stylisé (courbe générée à partir des deux villes), tracé animé, camion orienté dans le sens de la marche et étiquette d'arrivée.
 - **Position synchronisée sur les km restants** :
   - `Mettre à jour` : recopier les km restants et l'ETA affichés par le GPS du jeu. Le camion se recale en douceur.
-  - Entre deux mises à jour, le camion continue d'avancer à la vitesse estimée (calculée à partir des deux dernières mises à jour), sans jamais dépasser 90 % de la distance restante.
+  - Entre deux mises à jour, le camion reste à sa dernière position connue : une animation le fait clignoter en douceur et « sauter » 7 fois vers l'avant le long du trajet, en boucle, pour montrer qu'il roule.
   - `Pause` : le camion s'arrête. `Livré` : saisir l'heure de livraison (jeu) et afficher le reçu.
 - **Ponctualité** : *En retard* uniquement si l'ETA dépasse l'heure limite, *En avance* si l'ETA est au moins 15 min (jeu) avant l'heure limite, sinon *À l'heure*.
 - **Sélecteur d'heure du jeu maison** (jour de la semaine + roues heures/minutes), adapté au téléphone.
@@ -56,7 +56,8 @@ vendor/               MapLibre GL JS 4.7.1 (inclus, sans CDN)
 
 - **Couleur d'accent** : variable `--accent` en haut de `css/style.css`.
 - **Ajouter une ville** : une ligne `["Nom","Code",lat,lng]` dans `data/cities.js`.
-- **Vitesse par défaut du camion** (avant la 2ᵉ mise à jour) : `speed()` dans `js/app.js`. Par défaut ≈ 4 min réelles pour 60 km.
+- **Animation du camion** : `HOPS` (nombre de sauts) et `HOP_MS` (durée d'un saut) dans `js/app.js`.
+- **Temps restant estimé** : `speed()` dans `js/app.js` (vitesse observée, sinon ≈ 4 min réelles pour 60 km).
 
 ## Crédits
 

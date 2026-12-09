@@ -112,11 +112,11 @@ const fmtGame = (m) => m == null ? '—' : `${GDAYS[Math.floor((((m % WEEK) + WE
 const gameDiff = (a, b) => ((((a - b) % WEEK) + WEEK + WEEK / 2) % WEEK) - WEEK / 2;
 
 // ---------- Modèle de progression (km restants) ----------
-// La position vient des km restants saisis. Entre deux mises à jour, le camion
-// continue d'avancer à la vitesse estimée (deux dernières mises à jour), sans
-// jamais dépasser 90 % de la distance restante.
+// La position affichée est celle de la dernière mise à jour (km restants saisis).
+// Entre deux mises à jour, le camion ne bouge pas : une animation montre qu'il roule.
 const lastUpd = () => trip.updates[trip.updates.length - 1];
 const pOf = (rem) => clamp(1 - rem / trip.distance, 0, 1);
+// vitesse observée (deux dernières mises à jour), sinon ~4 min réelles pour 60 km
 function speed() {
   const u = trip.updates;
   if (u.length >= 2) {
@@ -124,15 +124,12 @@ function speed() {
     const dt = (b.t - a.t) - (b.pause - a.pause), dp = pOf(b.rem) - pOf(a.rem);
     if (dt > 20000 && dp > 0) return dp / dt;
   }
-  // par défaut : ~4 min réelles pour 60 km (rythme moyen dans le jeu)
   const km = trip.distance * (trip.game === 'ats' ? 1.609 : 1);
   return 1 / (Math.max(km, 1) * 0.065 * MIN);
 }
-function modelP(t = Date.now()) {
+function modelP() {
   if (trip.status === 'delivered') return 1;
-  if (trip.status === 'paused') return trip.anchor.pPause;
-  const base = pOf(lastUpd().rem), cap = base + 0.9 * (1 - base);
-  return clamp(Math.min(cap, trip.anchor.p + speed() * (t - trip.anchor.t)), 0, 1);
+  return pOf(lastUpd().rem);
 }
 // glissement doux vers la nouvelle position après une mise à jour
 let glide = null;
@@ -145,7 +142,12 @@ function progressAt(t = Date.now()) {
   const e = 1 - Math.pow(1 - k, 3);
   return glide.from + (target - glide.from) * e;
 }
-const remainRealMin = (t = Date.now()) => Math.max(0, (1 - progressAt(t)) / speed() / MIN);
+// temps réel restant estimé : décompte depuis la dernière mise à jour (pauses exclues)
+function remainRealMin(t = Date.now()) {
+  const pauseNow = trip.status === 'paused' ? t - trip.pausedAt : 0;
+  const driven = (t - lastUpd().t) - (trip.pauseTotal - lastUpd().pause) - pauseNow;
+  return Math.max(0, ((1 - modelP()) / speed() - Math.max(0, driven)) / MIN);
+}
 
 // Retard : seulement si l'ETA (jeu) dépasse l'heure limite (jeu).
 function punctuality() {
@@ -319,17 +321,36 @@ function updateMapRoute(force = false) {
     truckEl.style.opacity = '0';
     return;
   }
-  truckEl.style.opacity = '1';
   const pt = pointAt(p);
   const doneC = route.coords.slice(0, pt.index + 1).concat([pt.lngLat]);
   const restC = [pt.lngLat].concat(route.coords.slice(pt.index + 1));
   done.setData(line(doneC.length > 1 ? doneC : [pt.lngLat, pt.lngLat]));
   rest.setData(line(restC.length > 1 ? restC : [pt.lngLat, pt.lngLat]));
-  // lissage de l'orientation du camion
-  if (smoothBearing === null) smoothBearing = pt.bearing;
-  let diff = ((pt.bearing - smoothBearing + 540) % 360) - 180;
-  smoothBearing += diff * 0.35;
-  markers.truck.setLngLat(pt.lngLat).setRotation(smoothBearing);
+}
+
+// Animation « en route » : le camion clignote en douceur et réapparaît
+// HOPS fois plus loin sur le trajet, de sa vraie position vers la destination, en boucle.
+const HOPS = 7, HOP_MS = 520;
+let animT0 = performance.now();
+function animateTruck() {
+  if (!trip || !route) return;
+  const now = performance.now();
+  if (now - revealStart < REVEAL_MS) { truckEl.style.opacity = '0'; return; }
+  const p = progressAt();
+  const moving = trip.status === 'driving' && !glide;
+  let pos = p, alpha = 1;
+  if (moving) {
+    const k = ((now - animT0) / HOP_MS) % HOPS;
+    const hop = Math.floor(k), f = k - hop;
+    pos = p + (1 - p) * 0.92 * (hop / (HOPS - 1));   // dernier saut juste avant l'arrivée
+    alpha = Math.sin(Math.PI * f) ** 1.5;             // fondu entrée / sortie
+    if (hop === 0) alpha = Math.max(alpha, 0.35);      // la vraie position reste repérable
+  } else {
+    animT0 = now;                                      // l'animation repartira de la vraie position
+  }
+  const pt = pointAt(pos);
+  truckEl.style.opacity = alpha.toFixed(3);
+  markers.truck.setLngLat(pt.lngLat).setRotation(pt.bearing);
 }
 
 function mapPadding() {
@@ -538,7 +559,8 @@ function renderDrawer() {
 setInterval(() => { if (trip) renderTrip(); }, 1000);
 let lastFrame = 0;
 (function loop(ts) {
-  if (ts - lastFrame > 120 || performance.now() - revealStart < REVEAL_MS + 100) { lastFrame = ts; if (trip) updateMapRoute(); }
+  if (ts - lastFrame > 120 || glide || performance.now() - revealStart < REVEAL_MS + 100) { lastFrame = ts; if (trip) updateMapRoute(); }
+  animateTruck();
   requestAnimationFrame(loop);
 })(0);
 
@@ -551,8 +573,6 @@ function applyUpdate(rem, etaG) {
   trip.updates.push({ t: now, rem, pause: trip.pauseTotal });
   if (trip.updates.length > 50) trip.updates.splice(1, trip.updates.length - 50);
   if (etaG != null) trip.etaG = etaG;
-  const p = pOf(rem);
-  trip.anchor = { t: now, p, pPause: p };
   saveTrip(); renderTrip();
   toast('Position mise à jour');
 }
@@ -561,12 +581,9 @@ function togglePause() {
   const now = Date.now();
   if (trip.status === 'paused') {
     trip.pauseTotal += now - trip.pausedAt;
-    trip.anchor = { t: now, p: trip.anchor.pPause, pPause: trip.anchor.pPause };
     trip.status = 'driving';
     toast('Reprise de la route');
   } else {
-    const p = modelP(now);
-    trip.anchor = { t: now, p, pPause: p };
     trip.pausedAt = now; trip.status = 'paused';
     toast('Pause : le camion est à l’arrêt');
   }
@@ -860,10 +877,9 @@ $('form').addEventListener('submit', (e) => {
     const distChanged = data.distance !== trip.distance;
     Object.assign(trip, data);
     if (distChanged) trip.updates.push({ t: now, rem: Math.round((1 - pNow) * trip.distance), pause: trip.pauseTotal });
-    trip.anchor = { t: now, p: pNow, pPause: pNow };
   } else {
     trip = { v: 2, ...data, status: 'driving', startedAt: now, updates: [{ t: now, rem: distance, pause: 0 }],
-      anchor: { t: now, p: 0, pPause: 0 }, pauseTotal: 0, pausedAt: 0, deliveredAt: 0, deliveredG: null, chat: [] };
+      pauseTotal: 0, pausedAt: 0, deliveredAt: 0, deliveredG: null, chat: [] };
   }
   saveTrip();
   $('editor').hidden = true;
