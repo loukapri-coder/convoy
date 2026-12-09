@@ -369,6 +369,23 @@ function fitRoute(animate = true, remainingOnly = false) {
   map.fitBounds(bbox, { padding: mapPadding(), duration: animate ? 1200 : 0, maxZoom: 9 });
 }
 
+// ---------- Hauteur réelle en mode app (iOS) ----------
+// Lancée depuis l'écran d'accueil, iOS sous-estime 100dvh de la hauteur de la barre d'état :
+// on impose la hauteur physique de l'écran pour que l'app aille jusqu'en bas.
+(function fixStandaloneHeight() {
+  const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  if (!standalone) return;
+  const apply = () => {
+    const land = matchMedia('(orientation: landscape)').matches;
+    const sh = land ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+    const h = Math.max(sh, window.innerHeight, document.documentElement.clientHeight);
+    document.documentElement.style.setProperty('--app-h', h + 'px');
+  };
+  apply();
+  addEventListener('resize', () => { apply(); setTimeout(apply, 300); });
+  addEventListener('orientationchange', () => setTimeout(apply, 300));
+})();
+
 // ---------- Bottom sheet ----------
 const sheet = $('sheet');
 const sheetState = { y: 0, peek: 0, collapsedY: 0, expanded: false };
