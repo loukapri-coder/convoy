@@ -379,8 +379,12 @@ const safeBottom = () => safeProbe.offsetHeight || 0;
 function measureSheet() {
   const H = sheet.offsetHeight;
   const grab = $('grabber').offsetHeight;
-  const content = !trip ? $('sheetHome').offsetHeight : isReady() ? $('sheetReady').offsetHeight : $('sheetHead').offsetHeight;
-  sheetState.peek = grab + content + safeBottom();
+  // En suivi, la carte chauffeur fait partie de la vue repliée (comme Uber) : pas de bande vide en bas.
+  const driver = $('sheetTrip').querySelector('.card.driver');
+  const content = !trip ? $('sheetHome').offsetHeight : isReady() ? $('sheetReady').offsetHeight
+    : $('sheetHead').offsetHeight + (driver ? driver.offsetTop - driver.parentNode.offsetTop + driver.offsetHeight + 8 : 0);
+  // L'indicateur d'accueil de l'iPhone est fin : on ne réserve qu'une partie de la zone de sécurité.
+  sheetState.peek = grab + content + Math.max(0, safeBottom() - 20);
   sheetState.collapsedY = Math.max(0, H - sheetState.peek);
   if (!canExpand()) sheetState.expanded = false;
   setSheetY(sheetState.expanded ? 0 : sheetState.collapsedY);
