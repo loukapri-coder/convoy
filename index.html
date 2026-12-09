@@ -46,10 +46,31 @@
       <div class="home-recents" id="homeRecents"></div>
     </div>
 
+    <!-- Récapitulatif avant lancement -->
+    <div class="sheet-ready" id="sheetReady" hidden>
+      <div class="ready-kicker">Récapitulatif de la course</div>
+      <div class="ready-route"><span id="rdFrom">—</span><span class="ready-arrow" data-icon="back"></span><span id="rdTo">—</span></div>
+      <div class="ready-sub" id="rdSub">—</div>
+      <div class="tiles">
+        <div class="tile"><span>Distance</span><b id="rdDist">—</b></div>
+        <div class="tile"><span>Heure limite</span><b id="rdDeadline">—</b></div>
+        <div class="tile"><span>ETA GPS</span><b id="rdEta">—</b></div>
+      </div>
+      <div class="ready-line"><span data-icon="box"></span><span id="rdCargo">—</span><b id="rdRevenue">—</b></div>
+      <button class="btn btn-primary btn-launch" id="btnLaunch"><span data-icon="play"></span>Lancer la livraison</button>
+      <div class="ready-actions">
+        <button class="link-btn" id="btnReadyEdit">Modifier</button>
+        <button class="link-btn danger" id="btnReadyCancel">Annuler</button>
+      </div>
+    </div>
+
     <!-- Livraison en cours -->
     <div class="sheet-trip" id="sheetTrip" hidden>
       <div class="sheet-head" id="sheetHead">
-        <div class="headline" id="headline">En route</div>
+        <div class="headline-row">
+          <span class="live-pill" id="livePill"><i class="live-dot"></i><b id="livePillText">En route</b></span>
+          <span class="headline" id="headline"></span>
+        </div>
         <div class="eta-row">
           <div class="eta-time" id="etaTime">--:--</div>
           <div class="badge" id="statusBadge">À l'heure</div>
@@ -284,8 +305,9 @@
     <button class="drawer-item" id="mNew"><span data-icon="plus"></span>Nouvelle livraison</button>
     <button class="drawer-item" id="mHistory"><span data-icon="list"></span>Historique</button>
     <button class="drawer-item" id="mTheme"><span data-icon="moon"></span><span id="mThemeLabel">Thème clair</span></button>
+    <button class="drawer-item" id="mDemo" hidden><span data-icon="flask"></span>Trajet test</button>
     <button class="drawer-item" id="mReset"><span data-icon="trash"></span>Effacer les données</button>
-    <div class="drawer-foot">
+    <div class="drawer-foot" id="drawerFoot">
       <b>Convoy</b> — application de fan non officielle pour ETS2 &amp; ATS. Aucun lien avec SCS Software. Usage personnel.
     </div>
   </nav>

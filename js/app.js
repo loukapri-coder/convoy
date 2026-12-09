@@ -379,10 +379,10 @@ const safeBottom = () => safeProbe.offsetHeight || 0;
 function measureSheet() {
   const H = sheet.offsetHeight;
   const grab = $('grabber').offsetHeight;
-  const content = trip ? $('sheetHead').offsetHeight : $('sheetHome').offsetHeight;
+  const content = !trip ? $('sheetHome').offsetHeight : isReady() ? $('sheetReady').offsetHeight : $('sheetHead').offsetHeight;
   sheetState.peek = grab + content + safeBottom();
   sheetState.collapsedY = Math.max(0, H - sheetState.peek);
-  if (!trip) sheetState.expanded = false;
+  if (!canExpand()) sheetState.expanded = false;
   setSheetY(sheetState.expanded ? 0 : sheetState.collapsedY);
 }
 function setSheetY(y) {
@@ -394,10 +394,12 @@ function setSheetY(y) {
   rc.style.opacity = sheetState.expanded || !trip ? '0' : '1';
   rc.style.pointerEvents = sheetState.expanded || !trip ? 'none' : 'auto';
 }
-function snapSheet(expanded) { sheetState.expanded = expanded && !!trip; setSheetY(sheetState.expanded ? 0 : sheetState.collapsedY); }
+const isReady = () => !!trip && trip.status === 'ready';
+const canExpand = () => !!trip && !isReady();
+function snapSheet(expanded) { sheetState.expanded = expanded && canExpand(); setSheetY(sheetState.expanded ? 0 : sheetState.collapsedY); }
 (function sheetDrag() {
   let startY = 0, startOff = 0, lastY = 0, lastT = 0, vel = 0, dragging = false, moved = false;
-  const zones = [$('grabber'), $('sheetHead'), $('sheetHome')];
+  const zones = [$('grabber'), $('sheetHead'), $('sheetHome'), $('sheetReady')];
   const down = (e) => {
     if (e.target.closest('button, input, .chips')) return;
     dragging = true; moved = false; startY = lastY = e.clientY; lastT = performance.now(); startOff = sheetState.y; vel = 0;
@@ -407,12 +409,12 @@ function snapSheet(expanded) { sheetState.expanded = expanded && !!trip; setShee
     if (!dragging) return;
     const dy = e.clientY - startY; if (Math.abs(dy) > 4) moved = true;
     const now = performance.now(); vel = (e.clientY - lastY) / Math.max(1, now - lastT); lastY = e.clientY; lastT = now;
-    if (!trip) return;
+    if (!canExpand()) return;
     setSheetY(clamp(startOff + dy, 0, sheetState.collapsedY));
   };
   const up = () => {
     if (!dragging) return; dragging = false; sheet.classList.remove('dragging');
-    if (!trip) return;
+    if (!canExpand()) return;
     if (!moved) { snapSheet(!sheetState.expanded); return; }
     if (Math.abs(vel) > 0.4) snapSheet(vel < 0);
     else snapSheet(sheetState.y < sheetState.collapsedY / 2);
@@ -421,6 +423,7 @@ function snapSheet(expanded) { sheetState.expanded = expanded && !!trip; setShee
 })();
 new ResizeObserver(() => measureSheet()).observe($('sheetHead'));
 new ResizeObserver(() => measureSheet()).observe($('sheetHome'));
+new ResizeObserver(() => measureSheet()).observe($('sheetReady'));
 window.addEventListener('resize', () => { measureSheet(); });
 
 // ---------- Rendu ----------
@@ -447,16 +450,18 @@ function renderHome() {
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function renderTrip() {
-  if (!trip) return;
+  if (!trip || isReady()) return;
   const now = Date.now(), g = trip.game;
   const p = progressAt(now), pu = punctuality();
   const delivered = trip.status === 'delivered';
   const toName = cityLabel(g, trip.to);
-  let headline;
-  if (delivered) headline = `Livré à ${toName}`;
-  else if (trip.status === 'paused') headline = 'En pause';
-  else if (p > 0.92) headline = `Arrivée imminente à ${toName}`;
-  else headline = `En route vers ${toName}`;
+  let pill, pillCls = '', headline = `vers ${toName}`;
+  if (delivered) { pill = 'Livré'; pillCls = 'done static'; headline = `à ${toName}`; }
+  else if (trip.status === 'paused') { pill = 'En pause'; pillCls = 'paused static'; }
+  else if (p > 0.92) pill = 'Arrivée imminente';
+  else pill = 'En route';
+  setText('livePillText', pill);
+  $('livePill').className = 'live-pill ' + pillCls;
   if ((delivered ? trip.deliveredG : trip.etaG) != null) headline += ' · heure du jeu';
   setText('headline', headline);
   const remain = remainRealMin(now);
@@ -522,13 +527,14 @@ function driverRating() {
 
 function renderAll(refit = true) {
   $('sheetHome').hidden = !!trip;
-  $('sheetTrip').hidden = !trip;
+  $('sheetReady').hidden = !isReady();
+  $('sheetTrip').hidden = !trip || isReady();
+  if (isReady()) renderReady();
   if (trip) {
     route = buildRoute(trip.from, trip.to);
     smoothBearing = null;
     revealStart = performance.now();
-    renderTripStatic();
-    renderTrip();
+    if (!isReady()) { renderTripStatic(); renderTrip(); }
     placeMarkers();
     lastMapP = -1;
     updateMapRoute(true);
@@ -565,7 +571,7 @@ let lastFrame = 0;
 })(0);
 
 // ---------- Actions sur la livraison ----------
-function applyUpdate(rem, etaG) {
+function applyUpdate(rem, etaG, silent = false) {
   if (!trip || trip.status === 'delivered') return;
   const now = Date.now();
   if (rem > trip.distance) trip.distance = rem;
@@ -574,7 +580,7 @@ function applyUpdate(rem, etaG) {
   if (trip.updates.length > 50) trip.updates.splice(1, trip.updates.length - 50);
   if (etaG != null) trip.etaG = etaG;
   saveTrip(); renderTrip();
-  toast('Position mise à jour');
+  if (!silent) toast('Position mise à jour');
 }
 function togglePause() {
   if (!trip || trip.status === 'delivered') return;
@@ -675,7 +681,8 @@ function drawStars() {
 }
 $('rcStars').addEventListener('click', (e) => { const b = e.target.closest('[data-star]'); if (b) { rating = +b.dataset.star; drawStars(); } });
 $('btnFinish').onclick = () => {
-  if (trip) {
+  const wasDemo = trip && trip.demo;
+  if (trip && !trip.demo) {
     const pu = punctuality();
     history.unshift({
       id: Date.now(), game: trip.game, from: trip.from, to: trip.to, fromCompany: trip.fromCompany, toCompany: trip.toCompany,
@@ -688,7 +695,7 @@ $('btnFinish').onclick = () => {
   trip = null; saveTrip();
   $('receipt').hidden = true;
   renderAll();
-  toast('Livraison enregistrée');
+  toast(wasDemo ? 'Trajet test terminé' : 'Livraison enregistrée');
 };
 
 // ---------- Historique ----------
@@ -872,13 +879,16 @@ $('form').addEventListener('submit', (e) => {
   profile = { ...profile, driver: data.driver, truck: data.truck, plate: data.plate, game: formGame };
   store.set('profile', profile);
   const now = Date.now();
-  if (editing && trip && trip.status !== 'delivered') {
+  if (editing && isReady()) {
+    Object.assign(trip, data, { demo: false });
+    trip.updates = [{ t: now, rem: data.distance, pause: 0 }];
+  } else if (editing && trip && trip.status !== 'delivered') {
     const pNow = progressAt(now);
     const distChanged = data.distance !== trip.distance;
     Object.assign(trip, data);
     if (distChanged) trip.updates.push({ t: now, rem: Math.round((1 - pNow) * trip.distance), pause: trip.pauseTotal });
   } else {
-    trip = { v: 2, ...data, status: 'driving', startedAt: now, updates: [{ t: now, rem: distance, pause: 0 }],
+    trip = { v: 2, ...data, status: 'ready', startedAt: now, updates: [{ t: now, rem: distance, pause: 0 }],
       pauseTotal: 0, pausedAt: 0, deliveredAt: 0, deliveredG: null, chat: [] };
   }
   saveTrip();
@@ -951,6 +961,85 @@ function closePicker() {
 $('pickerBack').onclick = closePicker;
 $('pickerOk').onclick = () => { picker.onDone && picker.onDone(pickerValue()); closePicker(); };
 $('pickerClear').onclick = () => { picker.onDone && picker.onDone(null); closePicker(); };
+
+// ---------- Récapitulatif avant lancement ----------
+function renderReady() {
+  const g = trip.game;
+  setText('rdFrom', cityLabel(g, trip.from));
+  setText('rdTo', cityLabel(g, trip.to));
+  setText('rdSub', [trip.fromCompany, trip.toCompany].filter(Boolean).join(' → ') || `${cityRegion(g, trip.from.code)} → ${cityRegion(g, trip.to.code)}`);
+  setText('rdDist', fmtDist(trip.distance, g));
+  setText('rdDeadline', trip.deadlineG != null ? fmtGame(trip.deadlineG) : 'Libre');
+  setText('rdEta', trip.etaG != null ? fmtGame(trip.etaG) : '—');
+  setText('rdCargo', [trip.cargo || 'Cargaison', trip.mass != null ? fmtMass(trip.mass, g) : ''].filter(Boolean).join(' · '));
+  setText('rdRevenue', trip.revenue != null ? fmtMoney(trip.revenue, g) : '');
+  destLabelEl.innerHTML = `${esc(cityLabel(g, trip.to))}<span class="eta">${trip.etaG != null ? fmtGameTime(trip.etaG) : fmtDist(trip.distance, g)}</span>`;
+}
+$('btnLaunch').onclick = () => {
+  if (!isReady()) return;
+  const now = Date.now();
+  Object.assign(trip, { status: 'driving', startedAt: now, updates: [{ t: now, rem: trip.distance, pause: 0 }],
+    pauseTotal: 0, pausedAt: 0, chat: [] });
+  saveTrip();
+  renderAll(false);
+  toast(trip.demo ? 'Trajet test lancé 🧪' : 'C’est parti, bonne route ! 🚛');
+};
+$('btnReadyEdit').onclick = () => openEditor(true);
+$('btnReadyCancel').onclick = () => { trip = null; saveTrip(); renderAll(); };
+
+// ---------- Trajet test (option cachée) ----------
+// Toucher 5 fois le texte « Convoy » en bas du menu pour faire apparaître « Trajet test ».
+let footTaps = [];
+$('drawerFoot').addEventListener('click', () => {
+  const now = Date.now();
+  footTaps = footTaps.filter((t) => now - t < 2500).concat(now);
+  if (footTaps.length >= 5) {
+    footTaps = [];
+    profile.demoUnlocked = !profile.demoUnlocked;
+    store.set('profile', profile);
+    $('mDemo').hidden = !profile.demoUnlocked;
+    toast(profile.demoUnlocked ? 'Mode test débloqué 🧪' : 'Mode test masqué');
+  }
+});
+$('mDemo').hidden = !profile.demoUnlocked;
+const DEMO = {
+  cargo: ['Pièces automobiles', 'Électroménager', 'Bois de construction', 'Produits laitiers', 'Médicaments', 'Machines agricoles', 'Boissons', 'Acier en bobines', 'Fruits frais'],
+  companies: {
+    ets2: ['Tradeaux', 'Posped', 'Stokes', 'Kaarfor', 'ITCC', 'Transinet', 'Lisette Logistics', 'EuroGoodies', 'Wallbert', 'Sellplan'],
+    ats: ['Bushnell Farms', 'Chemso', 'Coastline Mining', 'Gallon Oil', 'Sunshine Crops', 'Voltison Motors', 'Wallbert', 'Plaster & Sons']
+  },
+  trucks: { ets2: ['Scania S 730 · Noir', 'Volvo FH16 · Blanc', 'DAF XG+ · Rouge', 'Mercedes Actros · Argent'], ats: ['Peterbilt 389 · Chrome', 'Kenworth W900 · Bleu', 'Freightliner Cascadia · Blanc'] }
+};
+$('mDemo').onclick = () => {
+  openDrawer(false);
+  if (trip && trip.status !== 'ready' && !confirm('Remplacer la livraison en cours par un trajet test ?')) return;
+  const g = profile.game || 'ets2', list = cityList(g), pick = (a) => a[Math.floor(Math.random() * a.length)];
+  let a, b, km, n = 0;
+  do { a = pick(list); b = pick(list); km = haversineKm(a, b); n++; } while ((a === b || km < 220 || km > 700) && n < 300);
+  const distance = Math.round(km * 1.28 / (g === 'ats' ? 1.609 : 1));
+  const etaG = (Math.floor(Math.random() * 7) * 1440) + (6 + Math.floor(Math.random() * 14)) * 60 + Math.floor(Math.random() * 12) * 5;
+  const deadlineG = (etaG + [-25, 10, 45, 90, 150][Math.floor(Math.random() * 5)] + WEEK) % WEEK;
+  trip = {
+    v: 2, demo: true, game: g, from: a, to: b,
+    fromCompany: pick(DEMO.companies[g]), toCompany: pick(DEMO.companies[g]), cargo: pick(DEMO.cargo),
+    mass: g === 'ets2' ? 8 + Math.floor(Math.random() * 16) : 18000 + Math.floor(Math.random() * 26000),
+    revenue: Math.round(distance * (g === 'ets2' ? 28 : 4.5) / 10) * 10,
+    distance, deadlineG, etaG,
+    driver: profile.driver || 'Alex Martin', truck: profile.truck || pick(DEMO.trucks[g]), plate: profile.plate || (g === 'ets2' ? 'CV-726-OY' : '7TRK459'),
+    status: 'ready', startedAt: Date.now(), updates: [{ t: Date.now(), rem: distance, pause: 0 }],
+    pauseTotal: 0, pausedAt: 0, deliveredAt: 0, deliveredG: null, chat: []
+  };
+  saveTrip(); renderAll();
+};
+// Le trajet test se met à jour tout seul toutes les 12 secondes
+setInterval(() => {
+  if (!trip || !trip.demo || trip.status !== 'driving') return;
+  if (Date.now() - lastUpd().t < 12000) return;
+  const rem = Math.max(0, Math.round(lastUpd().rem - trip.distance * (0.07 + Math.random() * 0.05)));
+  if (trip.etaG != null && Math.random() < 0.4) trip.etaG = (trip.etaG + [-5, 5, 10, 15][Math.floor(Math.random() * 4)] + WEEK) % WEEK;
+  if (rem <= 0) completeTrip(trip.etaG);
+  else applyUpdate(rem, null, true);
+}, 1000);
 
 // ---------- Conversation avec le client ----------
 let replyTimer = null, typingEl = null;

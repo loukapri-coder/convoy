@@ -15,6 +15,8 @@ Une page web statique, au format téléphone, où l'on saisit soi-même sa livra
 ## Fonctionnalités
 
 - **Saisie manuelle** : villes des deux jeux avec autocomplétion (211 villes ETS2, 173 villes ATS), entreprises, cargaison, masse, rémunération, distance de la mission, heure limite et ETA du GPS **en heure du jeu** (jour + heure).
+- **Récapitulatif avant départ** : après saisie, une page résume la course (trajet, distance, heure limite, ETA, cargaison, rémunération). Le suivi démarre avec le bouton `Lancer la livraison`.
+- **Pastille d'état** clignotante en tête du suivi : *En route*, *Arrivée imminente*, *En pause*, *Livré*.
 - **Carte** avec itinéraire stylisé (courbe générée à partir des deux villes), tracé animé, camion orienté dans le sens de la marche et étiquette d'arrivée.
 - **Position synchronisée sur les km restants** :
   - `Mettre à jour` : recopier les km restants et l'ETA affichés par le GPS du jeu. Le camion se recale en douceur.
@@ -26,6 +28,7 @@ Une page web statique, au format téléphone, où l'on saisit soi-même sa livra
 - **Reçu** de fin de livraison avec note sur 5 étoiles, puis **historique** et statistiques.
 - **Thème sombre ou clair**, unités et devises par jeu (km/€ pour ETS2, mi/$ pour ATS).
 - **Partage** : un lien contient toute la livraison et permet de l'ouvrir sur un autre appareil.
+- **Trajet test (option cachée)** : toucher 5 fois « Convoy » en bas du menu pour faire apparaître `Trajet test` (même geste pour le masquer). Il crée une course aléatoire qui avance toute seule toutes les 12 s et n'est pas enregistrée dans l'historique.
 - **PWA** : installable sur l'écran d'accueil du téléphone.
 
 Toutes les données restent dans le navigateur (localStorage). Aucun serveur, aucun compte.
