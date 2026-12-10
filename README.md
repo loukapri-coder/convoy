@@ -15,7 +15,7 @@ Une page web statique, au format téléphone, où l'on saisit soi-même sa livra
 ## Fonctionnalités
 
 - **Saisie manuelle** : villes des deux jeux avec autocomplétion (211 villes ETS2, 173 villes ATS), entreprises, cargaison, masse, rémunération, distance de la mission, heure limite et ETA du GPS **en heure du jeu** (jour + heure).
-- **Récapitulatif avant départ** : après saisie, une page résume la course (trajet, distance, heure limite, ETA, cargaison, rémunération). Le suivi démarre avec le bouton `Lancer la livraison`.
+- **Récapitulatif avant départ** : après saisie, une page résume la course (trajet, distance, heure limite, ETA, cargaison, rémunération). Le bouton `Lancer la livraison` affiche quelques secondes l'écran « Confirmation de la livraison… » (barre qui balaie en fondu, halo sur la ville de départ), puis le suivi démarre.
 - **Pastille d'état** clignotante en tête du suivi : *En route*, *Arrivée imminente*, *En pause*, *Livré*.
 - **Carte** avec itinéraire stylisé (courbe générée à partir des deux villes), tracé animé, camion orienté dans le sens de la marche et étiquette d'arrivée.
 - **Position synchronisée sur les km restants** :

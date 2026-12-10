@@ -809,6 +809,7 @@ function autoFill() {
 F('fDist').addEventListener('input', () => { autoDist = !F('fDist').value; autoFill(); });
 
 function openEditor(edit) {
+  stopSearch();
   editing = edit && !!trip;
   setText('editorTitle', editing ? 'Modifier la livraison' : 'Nouvelle livraison');
   setText('btnSubmit', editing ? 'Enregistrer' : 'Démarrer la livraison');
@@ -996,7 +997,33 @@ function renderReady() {
   setText('rdRevenue', trip.revenue != null ? fmtMoney(trip.revenue, g) : '');
   destLabelEl.innerHTML = `${esc(cityLabel(g, trip.to))}<span class="eta">${trip.etaG != null ? fmtGameTime(trip.etaG) : fmtDist(trip.distance, g)}</span>`;
 }
+// Animation « Confirmation de la livraison… » avant le départ
+let searchTimers = [], searchRing = null;
+function stopSearch() {
+  searchTimers.forEach(clearTimeout); searchTimers = [];
+  if (searchRing) { searchRing.remove(); searchRing = null; }
+  $('sheetReady').classList.remove('searching');
+  $('readySearch').hidden = true;
+}
+$('btnSearchCancel').onclick = stopSearch;
 $('btnLaunch').onclick = () => {
+  if (!isReady() || searchTimers.length) return;
+  const steps = [`Contact avec ${trip.fromCompany || 'l’expéditeur'}`, 'Attribution du quai', 'Chargement de la remorque', 'Documents de transport prêts'];
+  const stepEl = $('searchStep');
+  stepEl.textContent = steps[0];
+  $('readySearch').hidden = false;
+  $('sheetReady').classList.add('searching');
+  if (map) {
+    const el = document.createElement('div'); el.className = 'search-ring';
+    searchRing = new maplibregl.Marker({ element: el }).setLngLat([trip.from.lng, trip.from.lat]).addTo(map);
+  }
+  steps.slice(1).forEach((txt, i) => searchTimers.push(setTimeout(() => {
+    stepEl.classList.add('fade');
+    searchTimers.push(setTimeout(() => { stepEl.textContent = txt; stepEl.classList.remove('fade'); }, 250));
+  }, 1100 * (i + 1))));
+  searchTimers.push(setTimeout(() => { stopSearch(); startTrip(); }, 1100 * steps.length + 300));
+};
+function startTrip() {
   if (!isReady()) return;
   const now = Date.now();
   Object.assign(trip, { status: 'driving', startedAt: now, updates: [{ t: now, rem: trip.distance, pause: 0 }],
@@ -1005,8 +1032,8 @@ $('btnLaunch').onclick = () => {
   renderAll(false);
   toast(trip.demo ? 'Trajet test lancé 🧪' : 'C’est parti, bonne route ! 🚛');
 };
-$('btnReadyEdit').onclick = () => openEditor(true);
-$('btnReadyCancel').onclick = () => { trip = null; saveTrip(); renderAll(); };
+$('btnReadyEdit').onclick = () => { stopSearch(); openEditor(true); };
+$('btnReadyCancel').onclick = () => { stopSearch(); trip = null; saveTrip(); renderAll(); };
 
 // ---------- Trajet test (option cachée) ----------
 // Toucher 5 fois le texte « Convoy » en bas du menu pour faire apparaître « Trajet test ».
@@ -1033,6 +1060,7 @@ const DEMO = {
 };
 $('mDemo').onclick = () => {
   openDrawer(false);
+  stopSearch();
   if (trip && trip.status !== 'ready' && !confirm('Remplacer la livraison en cours par un trajet test ?')) return;
   const g = profile.game || 'ets2', list = cityList(g), pick = (a) => a[Math.floor(Math.random() * a.length)];
   let a, b, km, n = 0;
